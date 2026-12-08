@@ -16,7 +16,6 @@ class StPresetsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final assistants = context.watch<AssistantProvider>().assistants;
     final withPreset = assistants.where(_hasPreset).toList(growable: false);
 
@@ -161,7 +160,6 @@ class StRegexLibraryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final assistants = context
         .watch<AssistantProvider>()
         .assistants

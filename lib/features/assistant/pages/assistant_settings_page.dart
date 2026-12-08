@@ -13,7 +13,7 @@ import '../../../core/models/assistant.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'assistant_settings_edit_page.dart';
-import 'st_import_launcher.dart';
+import '../st_import_launcher.dart';
 import '../widgets/assistant_copy_dialog.dart';
 import '../../../shared/widgets/avatar_image.dart';
 import '../../../core/services/haptics.dart';

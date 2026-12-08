@@ -1,9 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:flutter/foundation.dart';
 import 'package:sillytavern_core/sillytavern_core.dart';
 
-import '../../models/assistant.dart';
 import '../../models/assistant_regex.dart';
 import '../../models/world_book.dart' as kelivo;
 import '../../providers/assistant_provider.dart';

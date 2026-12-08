@@ -246,7 +246,6 @@ class SettingsPage extends StatelessWidget {
                 context,
                 icon: Lucide.ListOrdered,
                 label: '预设',
-                subtitle: '导入的生成预设与提示词顺序',
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const StPresetsPage()),
@@ -258,7 +257,6 @@ class SettingsPage extends StatelessWidget {
                 context,
                 icon: Lucide.Code,
                 label: '正则',
-                subtitle: '所有助手的正则替换规则',
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
