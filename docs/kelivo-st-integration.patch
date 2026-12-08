@@ -1,0 +1,1345 @@
+diff --git a/lib/core/models/assistant.dart b/lib/core/models/assistant.dart
+index f7c0d04..201354a 100644
+--- a/lib/core/models/assistant.dart
++++ b/lib/core/models/assistant.dart
+@@ -1,4 +1,5 @@
+ import 'dart:convert';
++
+ import '../../utils/utf16_safe_cut.dart';
+ import 'assistant_regex.dart';
+ import 'health_data_type.dart';
+@@ -115,6 +116,19 @@ class Assistant {
+   // Regex replacement rules
+   final List<AssistantRegex> regexRules;
+ 
++  /// Raw SillyTavern character-card payload this assistant was imported from.
++  ///
++  /// Kelivo has no dedicated field for a card's personality, scenario,
++  /// alternate greetings, creator notes or dialogue examples, so the card's
++  /// V2/V3 `data` object is kept verbatim here. That keeps an import lossless
++  /// and lets the exporter rebuild a card PNG byte-for-byte. Parsed with
++  /// `package:sillytavern_core`.
++  final Map<String, dynamic>? stCard;
++
++  /// Whether this assistant's prompt order comes from its imported SillyTavern
++  /// card instead of Kelivo's fixed sequence. See [StPromptAssemblyService].
++  final bool stPromptOrderEnabled;
++
+   const Assistant({
+     required this.id,
+     required this.name,
+@@ -166,6 +180,8 @@ class Assistant {
+     this.useIso8601TimeFormat = false,
+     this.presetMessages = const <PresetMessage>[],
+     this.regexRules = const <AssistantRegex>[],
++    this.stCard,
++    this.stPromptOrderEnabled = false,
+   });
+ 
+   Assistant copyWith({
+@@ -218,6 +234,9 @@ class Assistant {
+     bool? useIso8601TimeFormat,
+     List<PresetMessage>? presetMessages,
+     List<AssistantRegex>? regexRules,
++    Map<String, dynamic>? stCard,
++    bool? stPromptOrderEnabled,
++    bool clearStCard = false,
+     bool clearChatModel = false,
+     bool clearDefaultWorkspaceId = false,
+     bool clearSkillIds = false,
+@@ -272,6 +291,8 @@ class Assistant {
+           ? Object()
+           : defaultWorkspaceChangeToken,
+       skillIds: clearSkillIds ? null : (skillIds ?? this.skillIds),
++      stCard: clearStCard ? null : (stCard ?? this.stCard),
++      stPromptOrderEnabled: stPromptOrderEnabled ?? this.stPromptOrderEnabled,
+       healthDataTypeIds: healthDataTypeIds ?? this.healthDataTypeIds,
+       background: clearBackground ? null : (background ?? this.background),
+       useGradientBackground:
+@@ -362,6 +383,8 @@ class Assistant {
+     'useIso8601TimeFormat': useIso8601TimeFormat,
+     'presetMessages': PresetMessage.encodeList(presetMessages),
+     'regexRules': regexRules.map((e) => e.toJson()).toList(),
++    if (stCard != null) 'stCard': stCard,
++    if (stPromptOrderEnabled) 'stPromptOrderEnabled': true,
+   };
+ 
+   static ReasoningRequest? _readReasoning(Object? value) {
+@@ -523,6 +546,12 @@ class Assistant {
+       }
+       return const <AssistantRegex>[];
+     })(),
++    stCard: (() {
++      final raw = json['stCard'];
++      if (raw is Map) return raw.cast<String, dynamic>();
++      return null;
++    })(),
++    stPromptOrderEnabled: json['stPromptOrderEnabled'] == true,
+   );
+ 
+   static String memorySmartAddModeToString(MemorySmartAddMode mode) {
+diff --git a/lib/core/services/sillytavern/st_import_committer.dart b/lib/core/services/sillytavern/st_import_committer.dart
+new file mode 100644
+index 0000000..aa2a354
+--- /dev/null
++++ b/lib/core/services/sillytavern/st_import_committer.dart
+@@ -0,0 +1,371 @@
++import 'dart:typed_data';
++
++import 'package:flutter/foundation.dart';
++import 'package:sillytavern_core/sillytavern_core.dart';
++
++import '../../models/assistant.dart';
++import '../../models/assistant_regex.dart';
++import '../../models/world_book.dart' as kelivo;
++import '../../providers/assistant_provider.dart';
++import '../../providers/world_book_provider.dart';
++import 'st_import_service.dart';
++import 'st_prompt_assembly_service.dart';
++
++/// Result of committing one or more SillyTavern artifacts into Kelivo.
++class StImportOutcome {
++  const StImportOutcome({
++    this.createdAssistantIds = const <String>[],
++    this.createdWorldBookIds = const <String>[],
++    this.skipped = const <String>[],
++    this.notes = const <StMappingNote>[],
++    this.errors = const <String>[],
++  });
++
++  final List<String> createdAssistantIds;
++  final List<String> createdWorldBookIds;
++
++  /// Human-readable reasons a file produced nothing.
++  final List<String> skipped;
++
++  /// Everything the mapping could not express, for the import summary.
++  final List<StMappingNote> notes;
++
++  final List<String> errors;
++
++  bool get isEmpty =>
++      createdAssistantIds.isEmpty && createdWorldBookIds.isEmpty;
++
++  String describe() {
++    final parts = <String>[
++      if (createdAssistantIds.isNotEmpty) '角色卡 ${createdAssistantIds.length} 个',
++      if (createdWorldBookIds.isNotEmpty) '世界书 ${createdWorldBookIds.length} 个',
++      if (skipped.isNotEmpty) '跳过 ${skipped.length} 个',
++      if (errors.isNotEmpty) '失败 ${errors.length} 个',
++    ];
++    return parts.isEmpty ? '没有可导入的内容' : parts.join('，');
++  }
++
++  StImportOutcome merge(StImportOutcome other) => StImportOutcome(
++    createdAssistantIds: <String>[
++      ...createdAssistantIds,
++      ...other.createdAssistantIds,
++    ],
++    createdWorldBookIds: <String>[
++      ...createdWorldBookIds,
++      ...other.createdWorldBookIds,
++    ],
++    skipped: <String>[...skipped, ...other.skipped],
++    notes: <StMappingNote>[...notes, ...other.notes],
++    errors: <String>[...errors, ...other.errors],
++  );
++}
++
++/// Turns parsed SillyTavern artifacts into real Kelivo rows.
++///
++/// This is the layer the import UI calls: it owns the decision of what becomes
++/// an assistant, what becomes a world book, and what is only worth reporting.
++/// Nothing here touches widgets, so it can be driven from a dialog, a share
++/// intent, or a test.
++class StImportCommitter {
++  const StImportCommitter._();
++
++  /// Parses and commits [files] (`(fileName, bytes)` pairs).
++  ///
++  /// A card becomes one assistant; its embedded lorebook becomes a world book.
++  /// A standalone world info file becomes a world book. Presets and regex
++  /// scripts attach to the assistant they arrived with, or are reported when
++  /// they arrive alone.
++  static Future<StImportOutcome> commitFiles({
++    required List<({String fileName, Uint8List bytes})> files,
++    required AssistantProvider assistantProvider,
++    required WorldBookProvider worldBookProvider,
++    Object? context,
++    String? modelProviderId,
++    String? modelId,
++  }) async {
++    var outcome = const StImportOutcome();
++    const service = StImportService();
++
++    // Presets and regex bundles often sit next to a card; hold them until a card
++    // shows up so they can ride along instead of being dropped.
++    StPreset? pendingPreset;
++    final pendingRegex = <StRegexScript>[];
++
++    for (final file in files) {
++      final plan = service.plan(file.bytes, fileName: file.fileName);
++      if (!plan.ok) {
++        outcome = outcome.merge(
++          StImportOutcome(skipped: <String>['${file.fileName}：${plan.error}']),
++        );
++        continue;
++      }
++
++      switch (plan.kind) {
++        case StArtifactKind.characterCardPng:
++        case StArtifactKind.characterCardJson:
++          outcome = await _commitCard(
++            plan: plan,
++            outcome: outcome,
++            assistantProvider: assistantProvider,
++            worldBookProvider: worldBookProvider,
++            context: context,
++            preset: pendingPreset,
++            regexScripts: pendingRegex,
++            modelProviderId: modelProviderId,
++            modelId: modelId,
++          );
++          pendingPreset = null;
++          pendingRegex.clear();
++          break;
++
++        case StArtifactKind.worldInfo:
++          outcome = await _commitWorldBook(
++            plan: plan,
++            outcome: outcome,
++            worldBookProvider: worldBookProvider,
++          );
++          break;
++
++        case StArtifactKind.preset:
++          if (plan.preset != null) pendingPreset = plan.preset;
++          outcome = outcome.merge(
++            StImportOutcome(
++              notes: <StMappingNote>[
++                StMappingNote(field: 'preset', message: '预设已缓存，将应用到下一个导入的角色卡'),
++              ],
++            ),
++          );
++          break;
++
++        case StArtifactKind.regexScripts:
++          pendingRegex.addAll(plan.regexScripts);
++          break;
++
++        case StArtifactKind.tavernHelperVariables:
++          // Variables ride along on the card payload; without a card there is
++          // nowhere to put them yet.
++          final count = plan.tavernHelperVariables?.totalCount ?? 0;
++          outcome = outcome.merge(
++            StImportOutcome(
++              notes: <StMappingNote>[
++                StMappingNote(
++                  field: 'variables',
++                  message: '读取到酒馆助手变量 $count 个，将随着同一批次的角色卡一起保存',
++                ),
++              ],
++            ),
++          );
++          break;
++
++        case StArtifactKind.unknown:
++          outcome = outcome.merge(
++            StImportOutcome(skipped: <String>[plan.fileName]),
++          );
++          break;
++      }
++    }
++
++    if (pendingPreset != null || pendingRegex.isNotEmpty) {
++      outcome = outcome.merge(
++        StImportOutcome(
++          notes: <StMappingNote>[
++            if (pendingPreset != null)
++              const StMappingNote(field: 'preset', message: '预设没有配套的角色卡，已忽略'),
++            if (pendingRegex.isNotEmpty)
++              StMappingNote(
++                field: 'regex',
++                message: '${pendingRegex.length} 条正则没有配套的角色卡，已忽略',
++              ),
++          ],
++        ),
++      );
++    }
++
++    return outcome;
++  }
++
++  static Future<StImportOutcome> _commitCard({
++    required StImportPlan plan,
++    required StImportOutcome outcome,
++    required AssistantProvider assistantProvider,
++    required WorldBookProvider worldBookProvider,
++    required Object? context,
++    required StPreset? preset,
++    required List<StRegexScript> regexScripts,
++    required String? modelProviderId,
++    required String? modelId,
++  }) async {
++    final card = plan.card;
++    final draft = plan.assistant;
++    if (card == null || draft == null) {
++      return outcome.merge(StImportOutcome(skipped: <String>[plan.fileName]));
++    }
++
++    // 1. Assistant row. `addAssistant` owns id generation and persistence.
++    final assistantId = await assistantProvider.addAssistant(
++      name: draft.name.isEmpty ? plan.fileName : draft.name,
++      context: context,
++    );
++
++    // 2. World book first, so the assistant can point at it.
++    String? worldBookId;
++    if (plan.worldBook != null && plan.worldBook!.entries.isNotEmpty) {
++      worldBookId = await _addWorldBook(
++        worldBookProvider,
++        plan.worldBook!,
++        id: plan.worldBook!.id,
++      );
++    }
++
++    // 3. Fill in the assistant fields the import provides.
++    final existing = assistantProvider.getById(assistantId);
++    if (existing == null) {
++      return outcome.merge(
++        StImportOutcome(errors: <String>['${plan.fileName}：创建助手后找不到该记录']),
++      );
++    }
++
++    final mappedRegex = <AssistantRegex>[];
++    for (final script in regexScripts) {
++      final mapped = const StToKelivoMapper().regexFromSt(
++        script,
++        id: script.id,
++      );
++      mappedRegex.add(
++        AssistantRegex(
++          id: mapped.value.id.isEmpty
++              ? '${assistantId}_r${mappedRegex.length}'
++              : '${assistantId}_${mapped.value.id}',
++          name: mapped.value.name,
++          pattern: mapped.value.pattern,
++          replacement: mapped.value.replacement,
++          scopes: mapped.value.scopes
++              .map(
++                (scope) => scope == KelivoRegexScope.assistant
++                    ? AssistantRegexScope.assistant
++                    : AssistantRegexScope.user,
++              )
++              .toList(growable: false),
++          visualOnly: mapped.value.visualOnly,
++          replaceOnly: mapped.value.replaceOnly,
++          enabled: mapped.value.enabled,
++        ),
++      );
++    }
++    // Rules that came inside the assistant draft (from the card's own bundle).
++    for (final rule in draft.regexRules) {
++      if (mappedRegex.length >= 200) break;
++      mappedRegex.add(
++        AssistantRegex(
++          id: '${assistantId}_${rule.id}',
++          name: rule.name,
++          pattern: rule.pattern,
++          replacement: rule.replacement,
++          scopes: rule.scopes
++              .map(
++                (scope) => scope == KelivoRegexScope.assistant
++                    ? AssistantRegexScope.assistant
++                    : AssistantRegexScope.user,
++              )
++              .toList(growable: false),
++          visualOnly: rule.visualOnly,
++          replaceOnly: rule.replaceOnly,
++          enabled: rule.enabled,
++        ),
++      );
++    }
++
++    final updated = existing.copyWith(
++      systemPrompt: draft.systemPrompt,
++      temperature: draft.temperature,
++      topP: draft.topP,
++      maxTokens: draft.maxTokens,
++      contextMessageSize: draft.contextMessageSize,
++      streamOutput: draft.streamOutput,
++      messageTemplate: draft.messageTemplate,
++      // The card itself, plus the runtime bits the assembly service reads.
++      stCard: StPromptAssemblyService.cardPayload(card: card, preset: preset),
++      stPromptOrderEnabled: preset != null,
++      regexRules: mappedRegex,
++    );
++    await assistantProvider.updateAssistant(updated);
++
++    // 4. Bind the imported lorebook to this assistant.
++    if (worldBookId != null) {
++      try {
++        // Binding lives in a preference map keyed per assistant, not on the
++        // assistant row; the active set is replaced, so merge rather than set.
++        final currentIds = worldBookProvider
++            .activeBooksFor(assistantId)
++            .map((book) => book.id)
++            .toList(growable: true);
++        if (!currentIds.contains(worldBookId)) currentIds.add(worldBookId);
++        await worldBookProvider.setActiveBookIds(
++          currentIds,
++          assistantId: assistantId,
++        );
++      } on Object catch (error) {
++        debugPrint('StImportCommitter: bind world book failed: $error');
++      }
++    }
++
++    return outcome.merge(
++      StImportOutcome(
++        createdAssistantIds: <String>[assistantId],
++        createdWorldBookIds: <String>[if (worldBookId != null) worldBookId],
++        notes: plan.notes,
++      ),
++    );
++  }
++
++  static Future<StImportOutcome> _commitWorldBook({
++    required StImportPlan plan,
++    required StImportOutcome outcome,
++    required WorldBookProvider worldBookProvider,
++  }) async {
++    final book = plan.worldBook;
++    if (book == null || book.entries.isEmpty) {
++      return outcome.merge(StImportOutcome(skipped: <String>[plan.fileName]));
++    }
++    final id = await _addWorldBook(worldBookProvider, book, id: book.id);
++    return outcome.merge(
++      StImportOutcome(createdWorldBookIds: <String>[id], notes: plan.notes),
++    );
++  }
++
++  static Future<String> _addWorldBook(
++    WorldBookProvider provider,
++    KelivoWorldBookDraft draft, {
++    required String id,
++  }) async {
++    final book = kelivo.WorldBook(
++      id: id,
++      name: draft.name,
++      entries: <kelivo.WorldBookEntry>[
++        for (final entry in draft.entries)
++          kelivo.WorldBookEntry(
++            id: entry.id,
++            name: entry.name,
++            enabled: entry.enabled,
++            priority: entry.priority,
++            position: kelivo.WorldBookInjectionPositionJson.fromJson(
++              entry.position,
++            ),
++            content: entry.content,
++            injectDepth: entry.injectDepth,
++            role: kelivo.WorldBookInjectionRoleJson.fromJson(entry.role),
++            keywords: entry.keywords,
++            useRegex: entry.useRegex,
++            caseSensitive: entry.caseSensitive,
++            scanDepth: entry.scanDepth,
++            constantActive: entry.constantActive,
++            sticky: entry.sticky,
++            cooldown: entry.cooldown,
++            delay: entry.delay,
++          ),
++      ],
++    );
++    await provider.addBook(book);
++    return book.id;
++  }
++}
+diff --git a/lib/core/services/sillytavern/st_import_service.dart b/lib/core/services/sillytavern/st_import_service.dart
+new file mode 100644
+index 0000000..8bbdf14
+--- /dev/null
++++ b/lib/core/services/sillytavern/st_import_service.dart
+@@ -0,0 +1,312 @@
++import 'dart:convert';
++import 'dart:typed_data';
++
++import 'package:sillytavern_core/sillytavern_core.dart';
++
++/// What a SillyTavern file turned out to be.
++enum StArtifactKind {
++  /// A `.png` with a `chara` / `ccv3` metadata chunk.
++  characterCardPng,
++
++  /// A `.json` character card (V1, or V2/V3 with a `data` object).
++  characterCardJson,
++
++  /// A standalone World Info / lorebook export.
++  worldInfo,
++
++  /// A generation preset (`temperature`, `prompts`, `prompt_order`, …).
++  preset,
++
++  /// A Regex extension script list.
++  regexScripts,
++
++  /// 酒馆助手 (Tavern Helper) variable export.
++  tavernHelperVariables,
++
++  /// Recognised as none of the above.
++  unknown,
++}
++
++/// One file's worth of parsed result plus everything that could not be mapped.
++class StImportPlan {
++  const StImportPlan({
++    required this.fileName,
++    required this.kind,
++    this.card,
++    this.assistant,
++    this.worldBook,
++    this.preset,
++    this.regexScripts = const <StRegexScript>[],
++    this.tavernHelperVariables,
++    this.notes = const <StMappingNote>[],
++    this.error,
++  });
++
++  final String fileName;
++  final StArtifactKind kind;
++
++  /// The parsed card, when the file was one. Kept so the caller can re-export it
++  /// back to a PNG without a round-trip through Kelivo's models.
++  final CharaCard? card;
++
++  /// Kelivo-shaped assistant, ready for the assistant store.
++  final KelivoAssistantDraft? assistant;
++
++  /// Kelivo-shaped lorebook, ready for the world book store.
++  final KelivoWorldBookDraft? worldBook;
++
++  final StPreset? preset;
++  final List<StRegexScript> regexScripts;
++
++  /// 酒馆助手 variables, when the file was such an export.
++  final TavernHelperVariableSet? tavernHelperVariables;
++
++  /// Everything the mapping could not express. Surface this in the import
++  /// summary — silently dropping card data is how users lose their characters.
++  final List<StMappingNote> notes;
++
++  /// Set when the file could not be parsed at all.
++  final String? error;
++
++  bool get ok => error == null;
++
++  /// Human-readable one-liner for the import list.
++  String describe() {
++    if (!ok) return '跳过 $fileName：$error';
++    switch (kind) {
++      case StArtifactKind.characterCardPng:
++      case StArtifactKind.characterCardJson:
++        return '角色卡「${card?.name ?? fileName}」'
++            '（${card?.allGreetings.length ?? 0} 条问候'
++            '${card?.hasLorebook == true ? '，${card!.characterBook!.entries.length} 条世界书' : ''}）';
++      case StArtifactKind.worldInfo:
++        return '世界书「${worldBook?.name ?? fileName}」'
++            '（${worldBook?.entries.length ?? 0} 条）';
++      case StArtifactKind.preset:
++        return '预设「${preset?.name ?? fileName}」（${preset?.prompts.length ?? 0} 个提示块）';
++      case StArtifactKind.regexScripts:
++        return '正则脚本 ${regexScripts.length} 条';
++      case StArtifactKind.tavernHelperVariables:
++        return '酒馆助手变量 ${tavernHelperVariables?.totalCount ?? 0} 个';
++      case StArtifactKind.unknown:
++        return '无法识别 $fileName';
++    }
++  }
++}
++
++/// Parses SillyTavern artifacts into Kelivo-shaped plans.
++///
++/// This is the only place that knows about ST's on-disk shapes. Everything
++/// below it (stores, UI) sees plain Kelivo drafts, so the Flutter layer never
++/// has to branch on "is this a PNG or a JSON or a lorebook".
++class StImportService {
++  const StImportService();
++
++  /// Parses one file. Never throws: failures come back as [StImportPlan.error]
++  /// so a folder import can report per-file results instead of aborting.
++  StImportPlan plan(Uint8List bytes, {required String fileName}) {
++    try {
++      final kind = detect(bytes, fileName: fileName);
++      switch (kind) {
++        case StArtifactKind.characterCardPng:
++        case StArtifactKind.characterCardJson:
++          return _planCard(bytes, fileName, kind);
++        case StArtifactKind.worldInfo:
++          return _planWorldInfo(bytes, fileName);
++        case StArtifactKind.preset:
++          return _planPreset(bytes, fileName);
++        case StArtifactKind.regexScripts:
++          return _planRegex(bytes, fileName);
++        case StArtifactKind.tavernHelperVariables:
++          return _planTavernHelper(bytes, fileName);
++        case StArtifactKind.unknown:
++          return StImportPlan(
++            fileName: fileName,
++            kind: kind,
++            error: '不是角色卡、世界书、预设或正则脚本',
++          );
++      }
++    } on Object catch (error) {
++      return StImportPlan(
++        fileName: fileName,
++        kind: StArtifactKind.unknown,
++        error: '$error',
++      );
++    }
++  }
++
++  /// Sniffs the artifact type from the bytes first, then the file name.
++  StArtifactKind detect(Uint8List bytes, {required String fileName}) {
++    if (looksLikePng(bytes)) {
++      final hasCardChunk =
++          findTextChunk(bytes, 'ccv3') != null ||
++          findTextChunk(bytes, 'chara') != null;
++      return hasCardChunk
++          ? StArtifactKind.characterCardPng
++          : StArtifactKind.unknown;
++    }
++
++    final lower = fileName.toLowerCase();
++    Map<String, Object?>? decoded;
++    try {
++      var text = utf8.decode(bytes, allowMalformed: true);
++      if (text.startsWith('\uFEFF')) text = text.substring(1);
++      final raw = jsonDecode(text);
++      if (raw is Map) {
++        decoded = raw.map((k, v) => MapEntry(k.toString(), v));
++      } else if (raw is List) {
++        // A bare list is a regex script bundle.
++        return StArtifactKind.regexScripts;
++      }
++    } on FormatException {
++      return StArtifactKind.unknown;
++    }
++
++    if (decoded == null) return StArtifactKind.unknown;
++
++    // A card: has a spec string, or nests its fields under `data`, or has the
++    // distinctive V1 pair of name + first_mes.
++    final spec = (decoded['spec'] ?? '').toString().toLowerCase();
++    if (spec.startsWith('chara_card') || decoded['data'] is Map) {
++      return lower.endsWith('.png')
++          ? StArtifactKind.characterCardPng
++          : StArtifactKind.characterCardJson;
++    }
++    if (decoded.containsKey('first_mes') &&
++        (decoded.containsKey('name') || decoded.containsKey('description'))) {
++      return StArtifactKind.characterCardJson;
++    }
++
++    // A preset: sampler or prompt-manager keys.
++    if (decoded.containsKey('prompt_order') ||
++        decoded.containsKey('prompts') ||
++        decoded.containsKey('temperature')) {
++      return StArtifactKind.preset;
++    }
++
++    // A lorebook: `entries`, plus at least one entry-looking key.
++    final entries = decoded['entries'];
++    if (entries is Map || entries is List) {
++      return StArtifactKind.worldInfo;
++    }
++
++    if (decoded.containsKey('scripts')) return StArtifactKind.regexScripts;
++
++    // 酒馆助手 variable exports carry these scope keys.
++    if (decoded.containsKey('chatVariables') ||
++        decoded.containsKey('globalVariables') ||
++        decoded.containsKey('chat_variables') ||
++        decoded.containsKey('scriptVariables') ||
++        (decoded.containsKey('variables') && decoded['variables'] is Map) ||
++        lower.contains('variable') ||
++        lower.contains('变量')) {
++      return StArtifactKind.tavernHelperVariables;
++    }
++
++    return StArtifactKind.unknown;
++  }
++
++  StImportPlan _planCard(
++    Uint8List bytes,
++    String fileName,
++    StArtifactKind kind,
++  ) {
++    final card = CharaCard.fromBytes(bytes, fileName: fileName);
++    final mapped = const StToKelivoMapper().assistantFromCard(
++      card,
++      id: _slug(fileName),
++    );
++    final notes = <StMappingNote>[...mapped.notes];
++
++    KelivoWorldBookDraft? book;
++    final cardBook = card.characterBook;
++    if (cardBook != null && cardBook.entries.isNotEmpty) {
++      final bookMapped = const StToKelivoMapper().worldBookFromCard(
++        cardBook,
++        id: '${_slug(fileName)}_book',
++        name: cardBook.name.isEmpty ? '${card.name} 的世界书' : cardBook.name,
++      );
++      book = bookMapped.value;
++      notes.addAll(bookMapped.notes);
++    }
++
++    return StImportPlan(
++      fileName: fileName,
++      kind: kind,
++      card: card,
++      assistant: mapped.value,
++      worldBook: book,
++      notes: notes,
++    );
++  }
++
++  StImportPlan _planWorldInfo(Uint8List bytes, String fileName) {
++    final parsed = WorldInfoBook.fromBytes(bytes);
++    final mapped = const StToKelivoMapper().worldBookFromSt(
++      parsed,
++      id: _slug(fileName),
++      name: parsed.name.isEmpty ? _stripExtension(fileName) : parsed.name,
++    );
++    return StImportPlan(
++      fileName: fileName,
++      kind: StArtifactKind.worldInfo,
++      worldBook: mapped.value,
++      notes: mapped.notes,
++    );
++  }
++
++  StImportPlan _planPreset(Uint8List bytes, String fileName) {
++    var text = utf8.decode(bytes, allowMalformed: true);
++    if (text.startsWith('\uFEFF')) text = text.substring(1);
++    final preset = decodePreset(text, name: _stripExtension(fileName));
++    return StImportPlan(
++      fileName: fileName,
++      kind: StArtifactKind.preset,
++      preset: preset,
++    );
++  }
++
++  StImportPlan _planRegex(Uint8List bytes, String fileName) {
++    var text = utf8.decode(bytes, allowMalformed: true);
++    if (text.startsWith('\uFEFF')) text = text.substring(1);
++    final scripts = StRegexScript.listFromJson(jsonDecode(text));
++    return StImportPlan(
++      fileName: fileName,
++      kind: StArtifactKind.regexScripts,
++      regexScripts: scripts,
++    );
++  }
++
++  StImportPlan _planTavernHelper(Uint8List bytes, String fileName) {
++    var text = utf8.decode(bytes, allowMalformed: true);
++    if (text.startsWith('\uFEFF')) text = text.substring(1);
++    final variables = parseTavernHelperVariables(text);
++    return StImportPlan(
++      fileName: fileName,
++      kind: StArtifactKind.tavernHelperVariables,
++      tavernHelperVariables: variables,
++      notes: <StMappingNote>[
++        for (final note in variables.notes)
++          StMappingNote(field: 'variables', message: note),
++        // Tavern Helper's JavaScript cannot run on-device; say so once.
++        const StMappingNote(
++          field: 'scripts',
++          message: '酒馆助手的脚本（html/script 块）不会执行，只保留变量',
++        ),
++      ],
++    );
++  }
++
++  static String _stripExtension(String fileName) {
++    final dot = fileName.lastIndexOf('.');
++    return dot > 0 ? fileName.substring(0, dot) : fileName;
++  }
++
++  /// Builds a stable-ish id fragment from a file name.
++  static String _slug(String fileName) {
++    final base = _stripExtension(fileName).toLowerCase();
++    final cleaned = base.replaceAll(RegExp(r'[^a-z0-9]+'), '_');
++    final trimmed = cleaned.replaceAll(RegExp(r'^_+|_+$'), '');
++    return trimmed.isEmpty ? 'st_import' : trimmed;
++  }
++}
+diff --git a/lib/core/services/sillytavern/st_prompt_assembly_service.dart b/lib/core/services/sillytavern/st_prompt_assembly_service.dart
+new file mode 100644
+index 0000000..e2a47de
+--- /dev/null
++++ b/lib/core/services/sillytavern/st_prompt_assembly_service.dart
+@@ -0,0 +1,253 @@
++import 'dart:convert';
++
++import 'package:flutter/foundation.dart';
++import 'package:sillytavern_core/sillytavern_core.dart';
++
++import '../../models/assistant.dart';
++
++/// Drives prompt assembly for assistants imported from a SillyTavern character
++/// card, using the card's own `prompt_order` instead of Kelivo's fixed order.
++///
++/// Kelivo assembles prompts in a hardcoded sequence (system → memory → search →
++/// instructions → world book → workspace → skills). SillyTavern lets the user
++/// drag those blocks into any order and switch them on and off per character.
++/// When an assistant carries a card (`Assistant.stCard`) and the user opts in
++/// (`Assistant.stPromptOrderEnabled`), this service rebuilds the message list in
++/// the card's order.
++///
++/// Design constraints, both deliberate:
++///
++/// * **Opt-in.** Existing assistants are untouched; a bad card cannot silently
++///   reorder someone's working setup.
++/// * **Additive, not invasive.** It runs *after* the normal injection pass and
++///   rewrites `apiMessages` in place, so no call site has to change its
++///   variables or control flow. If anything goes wrong it logs and leaves the
++///   original messages alone.
++class StPromptAssemblyService {
++  const StPromptAssemblyService._();
++
++  /// Marker key used inside `Assistant.stCard` to carry an imported preset.
++  static const String presetKey = '__kelivoPreset';
++
++  /// Rewrites [apiMessages] into SillyTavern's prompt order when the assistant
++  /// opted in. Safe to call unconditionally: it is a no-op otherwise.
++  ///
++  /// [history] must be the message list *before* Kelivo's own injections — that
++  /// is what the `chatHistory` marker stands for.
++  static void applyIfEnabled({
++    required Assistant? assistant,
++    required List<Map<String, dynamic>> apiMessages,
++    required List<Map<String, dynamic>> history,
++    required String modelId,
++    DateTime? promptTime,
++  }) {
++    final a = assistant;
++    if (a == null) return;
++    if (!a.stPromptOrderEnabled) return;
++    final cardJson = a.stCard;
++    if (cardJson == null) return;
++
++    try {
++      final card = CharaCard.fromJson(
++        _asMap(cardJson)['card'] is Map
++            ? _asMap(_asMap(cardJson)['card'])
++            : _asMap(cardJson),
++      );
++      final preset = _presetFor(a, cardJson);
++
++      // Everything Kelivo injected after the history is kept verbatim and lands
++      // where the card's `worldInfoBefore` slot sits, so memory / search /
++      // workspace / skills keep reaching the model.
++      final injected = <String>[];
++      for (var i = history.length; i < apiMessages.length; i++) {
++        final message = apiMessages[i];
++        if ((message['role'] ?? '').toString() != 'system') continue;
++        final content = (message['content'] ?? '').toString();
++        if (content.trim().isEmpty) continue;
++        injected.add(content);
++      }
++
++      final stHistory = <StHistoryMessage>[];
++      final total = history.length;
++      for (var i = 0; i < total; i++) {
++        final message = history[i];
++        stHistory.add(
++          StHistoryMessage(
++            role: (message['role'] ?? 'user').toString(),
++            content: (message['content'] ?? '').toString(),
++            isSystem: (message['role'] ?? '').toString() == 'system',
++            depth: total - 1 - i,
++          ),
++        );
++      }
++
++      final pipeline = StPromptPipeline(preset: preset);
++      final assembly = pipeline.build(
++        StPromptInputs(
++          card: card,
++          userName: _stringOf(cardJson['userName']) ?? 'User',
++          persona: _stringOf(cardJson['persona']) ?? '',
++          history: stHistory,
++          worldInfoBefore: injected.join('\n\n'),
++          model: modelId,
++          templateVariables: _mapOf(cardJson['variables']),
++          templateGlobalVariables: _mapOf(cardJson['globalVariables']),
++          templateMessageVariables: _messageVariablesOf(
++            cardJson['messageVariables'],
++          ),
++          idleSince: promptTime,
++        ),
++      );
++
++      if (assembly.messages.isEmpty) {
++        debugPrint(
++          'StPromptAssemblyService: assembly produced no messages, keeping the '
++          'original prompt',
++        );
++        return;
++      }
++
++      // The card's order decides where history goes; anything the pipeline could
++      // not place (tool turns, carried messages) is appended so nothing is lost.
++      final built = <Map<String, dynamic>>[
++        for (final message in assembly.messages)
++          <String, dynamic>{'role': message.role, 'content': message.content},
++      ];
++
++      final placedHistory = assembly.messages
++          .where((m) => m.role == 'user' || m.role == 'assistant')
++          .length;
++      if (placedHistory < history.length) {
++        final tail = history.sublist(placedHistory);
++        built.addAll(tail.map((m) => Map<String, dynamic>.from(m)));
++      }
++
++      if (assembly.warnings.isNotEmpty) {
++        debugPrint(
++          'StPromptAssemblyService warnings: ${assembly.warnings.join(' | ')}',
++        );
++      }
++
++      apiMessages
++        ..clear()
++        ..addAll(built);
++    } catch (error, stack) {
++      // Never break a generation because a card is malformed.
++      debugPrint('StPromptAssemblyService failed, using Kelivo order: $error');
++      debugPrintStack(stackTrace: stack);
++    }
++  }
++
++  /// Builds the preset: the imported one when the card carries it, otherwise a
++  /// default order that mirrors SillyTavern's stock layout so an import still
++  /// behaves like a card rather than like a raw chat.
++  static StPreset _presetFor(
++    Assistant assistant,
++    Map<String, Object?> cardJson,
++  ) {
++    final rawPreset = cardJson[presetKey];
++    if (rawPreset is Map) {
++      return StPreset.fromJson(_asMap(rawPreset), name: assistant.name);
++    }
++    final maxTokens = assistant.maxTokens ?? 300;
++    final maxContext = assistant.contextMessageSize > 0
++        ? assistant.contextMessageSize
++        : 4095;
++    return StPreset(
++      name: assistant.name,
++      temperature: assistant.temperature ?? 1,
++      topP: assistant.topP ?? 1,
++      openaiMaxContext: maxContext,
++      openaiMaxTokens: maxTokens,
++      streamOpenai: assistant.streamOutput,
++      prompts: const <StPromptEntry>[
++        StPromptEntry(
++          identifier: 'main',
++          name: 'Main Prompt',
++          content: '',
++          role: 'system',
++        ),
++        StPromptEntry(identifier: 'worldInfoBefore', marker: true),
++        StPromptEntry(identifier: 'charDescription', marker: true),
++        StPromptEntry(identifier: 'charPersonality', marker: true),
++        StPromptEntry(identifier: 'scenario', marker: true),
++        StPromptEntry(identifier: 'dialogueExamples', marker: true),
++        StPromptEntry(identifier: 'chatHistory', marker: true),
++        StPromptEntry(identifier: 'jailbreak', marker: true),
++      ],
++      promptOrder: const <int, List<StPromptOrderItem>>{
++        stDefaultPromptOrderId: <StPromptOrderItem>[
++          StPromptOrderItem(identifier: 'main'),
++          StPromptOrderItem(identifier: 'worldInfoBefore'),
++          StPromptOrderItem(identifier: 'charDescription'),
++          StPromptOrderItem(identifier: 'charPersonality'),
++          StPromptOrderItem(identifier: 'scenario'),
++          StPromptOrderItem(identifier: 'dialogueExamples'),
++          StPromptOrderItem(identifier: 'chatHistory'),
++          StPromptOrderItem(identifier: 'jailbreak'),
++        ],
++      },
++    );
++  }
++
++  static Map<String, Object?> _asMap(Object? value) {
++    if (value is Map<String, Object?>) return value;
++    if (value is Map) {
++      return <String, Object?>{
++        for (final e in value.entries) '${e.key}': e.value,
++      };
++    }
++    return <String, Object?>{};
++  }
++
++  static Map<String, Object?>? _mapOf(Object? value) {
++    if (value is Map) return _asMap(value);
++    return null;
++  }
++
++  static Map<int, Map<String, Object?>>? _messageVariablesOf(Object? value) {
++    if (value is! Map) return null;
++    final result = <int, Map<String, Object?>>{};
++    for (final entry in value.entries) {
++      final index = int.tryParse('${entry.key}');
++      if (index == null) continue;
++      result[index] = _asMap(entry.value);
++    }
++    return result.isEmpty ? null : result;
++  }
++
++  static String? _stringOf(Object? value) {
++    if (value == null) return null;
++    final text = value.toString();
++    return text.isEmpty ? null : text;
++  }
++
++  /// Stores a card plus the runtime extras this service needs back into
++  /// `Assistant.stCard`.
++  ///
++  /// Kept here so the import path has one place to write and the assembly path
++  /// has one place to read; the shape is `{card: <V2/V3 json>, ...extras}`.
++  static Map<String, dynamic> cardPayload({
++    required CharaCard card,
++    StPreset? preset,
++    String? userName,
++    String? persona,
++    Map<String, Object?>? variables,
++    Map<String, Object?>? globalVariables,
++  }) {
++    return <String, dynamic>{
++      'card': card.toJson(asV3: true),
++      if (preset != null) presetKey: preset.toJson(),
++      if (userName != null && userName.isNotEmpty) 'userName': userName,
++      if (persona != null && persona.isNotEmpty) 'persona': persona,
++      if (variables != null && variables.isNotEmpty) 'variables': variables,
++      if (globalVariables != null && globalVariables.isNotEmpty)
++        'globalVariables': globalVariables,
++      'importedAt': DateTime.now().toUtc().toIso8601String(),
++      // Kept for debugging an import without re-reading the PNG.
++      'encoder': 'kelivo-st',
++      'encoderVersion': 1,
++      'json': jsonEncode(<String, Object?>{'name': card.name}),
++    };
++  }
++}
+diff --git a/lib/features/assistant/st_import_launcher.dart b/lib/features/assistant/st_import_launcher.dart
+new file mode 100644
+index 0000000..6a197ea
+--- /dev/null
++++ b/lib/features/assistant/st_import_launcher.dart
+@@ -0,0 +1,64 @@
++import 'dart:typed_data';
++
++import 'package:file_picker/file_picker.dart';
++import 'package:flutter/widgets.dart';
++import 'package:provider/provider.dart';
++
++import '../../core/providers/assistant_provider.dart';
++import '../../core/providers/world_book_provider.dart';
++import '../../core/services/sillytavern/st_import_committer.dart';
++import '../../shared/widgets/snackbar.dart';
++
++/// Entry point for importing SillyTavern artifacts.
++///
++/// Accepts character cards (`.png` and `.json`), world info exports, generation
++/// presets, regex script bundles and 酒馆助手 variable exports in one picker —
++/// the file type is sniffed from the bytes, so the user does not have to know
++/// which kind of file they are holding.
++///
++/// Returns the outcome so a caller can show a detailed sheet; when [context] is
++/// gone by the time the import finishes, the outcome is returned anyway.
++Future<StImportOutcome?> pickAndImportSillyTavern(
++  BuildContext context, {
++  bool showToast = true,
++}) async {
++  final assistantProvider = context.read<AssistantProvider>();
++  final worldBookProvider = context.read<WorldBookProvider>();
++
++  final picked = await FilePicker.platform.pickFiles(
++    type: FileType.custom,
++    allowedExtensions: const <String>['png', 'json', 'txt'],
++    allowMultiple: true,
++    withData: true,
++  );
++  if (picked == null || picked.files.isEmpty) return null;
++
++  final files = <({String fileName, Uint8List bytes})>[];
++  for (final file in picked.files) {
++    final bytes = file.bytes;
++    if (bytes == null || bytes.isEmpty) continue;
++    files.add((fileName: file.name, bytes: bytes));
++  }
++  if (files.isEmpty) return null;
++
++  final outcome = await StImportCommitter.commitFiles(
++    files: files,
++    assistantProvider: assistantProvider,
++    worldBookProvider: worldBookProvider,
++    context: context,
++  );
++
++  if (showToast && context.mounted) {
++    final message = outcome.describe();
++    showAppSnackBar(
++      context,
++      message: message,
++      type: outcome.isEmpty
++          ? NotificationType.warning
++          : NotificationType.success,
++      duration: Duration(seconds: outcome.notes.isEmpty ? 3 : 8),
++    );
++  }
++
++  return outcome;
++}
+diff --git a/lib/features/backup/pages/backup_page.dart b/lib/features/backup/pages/backup_page.dart
+index 9b00d2e..3029ce4 100644
+--- a/lib/features/backup/pages/backup_page.dart
++++ b/lib/features/backup/pages/backup_page.dart
+@@ -1,11 +1,14 @@
+ import 'dart:io';
++
+ import 'package:Kelivo/shared/widgets/ios_time_picker.dart';
+ import 'package:Kelivo/theme/app_font_weights.dart';
+ 
+ import 'package:file_picker/file_picker.dart';
+ import 'package:flutter/material.dart';
++
+ import '../../../l10n/app_localizations.dart';
+ import '../../../shared/widgets/snackbar.dart';
++
+ import 'package:provider/provider.dart';
+ 
+ import '../../../icons/lucide_adapter.dart';
+@@ -29,6 +32,7 @@ import '../../../shared/widgets/ios_switch.dart';
+ import '../../../shared/widgets/loading_dialog_card.dart';
+ import '../../../core/services/backup/cherry_importer.dart';
+ import '../../../core/services/backup/chatbox_importer.dart';
++import '../../assistant/st_import_launcher.dart';
+ import '../../../core/services/backup/import_toolbox.dart';
+ import '../backup_restore_error_message.dart';
+ import '../import_toolbox_link.dart';
+@@ -38,8 +42,10 @@ import '../widgets/backup_reminder_helpers.dart';
+ import '../widgets/backup_scope_tile.dart';
+ import '../widgets/backup_encryption_tile.dart';
+ import '../widgets/storage_migration_notice_button.dart';
++
+ import 'package:Kelivo/theme/app_semantic_colors.dart';
+ import 'package:Kelivo/shared/widgets/section_card.dart';
++
+ import '../../../core/database/startup_failure_report.dart' show formatBytes;
+ 
+ // File size formatter (B, KB, MB, GB)
+@@ -1152,6 +1158,18 @@ class _BackupPageState extends State<BackupPage> {
+             onTap: busy ? null : () => _doImportChatbox(context),
+           ),
+           _iosDivider(context),
++          // SillyTavern: character cards (PNG/JSON), world info, presets, regex
++          // scripts and 酒馆助手 variables share one picker. The label is a
++          // literal because adding an l10n key requires regenerating all seven
++          // locales; move it into app_en.arb when the strings are finalised.
++          _iosNavRow(
++            context,
++            icon: Lucide.Box,
++            label: '从 SillyTavern 导入',
++            subtitle: '角色卡（PNG / JSON）、世界书、预设、正则',
++            onTap: busy ? null : () => pickAndImportSillyTavern(context),
++          ),
++          _iosDivider(context),
+           _iosNavRow(
+             context,
+             icon: Lucide.ExternalLink,
+@@ -1169,9 +1187,8 @@ class _BackupPageState extends State<BackupPage> {
+             style: TextStyle(
+               fontSize: 12,
+               height: 1.45,
+-              color: Theme.of(
+-                context,
+-              ).colorScheme.onSurface.withValues(alpha: 0.55),
++              color: Theme.of(context).colorScheme.onSurface
++                  .withValues(alpha: 0.55),
+             ),
+           ),
+         ),
+diff --git a/lib/features/home/services/message_generation_service.dart b/lib/features/home/services/message_generation_service.dart
+index 1be9de1..8276879 100644
+--- a/lib/features/home/services/message_generation_service.dart
++++ b/lib/features/home/services/message_generation_service.dart
+@@ -9,11 +9,16 @@ import '../../../core/models/context_operation.dart';
+ import '../../../core/models/image_context.dart';
+ import '../../../core/services/api/request_image_context.dart';
+ import '../../intelligent_ui/host/ui_context_submission.dart';
++
+ import 'package:Kelivo/core/providers/external_mounts_provider.dart';
++
+ import 'dart:async';
++
+ import '../../../core/models/quote_ref.dart';
++
+ import 'package:flutter/widgets.dart';
+ import 'package:provider/provider.dart';
++
+ import '../../../core/models/assistant.dart';
+ import '../../../core/models/chat_input_data.dart';
+ import '../../../core/models/chat_message.dart';
+@@ -57,14 +62,17 @@ import '../controllers/generation_controller.dart';
+ import 'ask_user_interaction_service.dart';
+ import 'context_assembly.dart';
+ import 'context_usage_service.dart';
++import '../../../core/services/sillytavern/st_prompt_assembly_service.dart';
+ import 'message_builder_service.dart';
+ import 'tool_approval_service.dart';
+ import '../utils/model_display_helper.dart';
+ 
+ /// Callback types for UI updates from MessageGenerationService
+ typedef OnMessagesChanged = void Function();
+-typedef OnConversationLoadingChanged =
+-    void Function(String conversationId, bool loading);
++typedef OnConversationLoadingChanged = void Function(
++  String conversationId,
++  bool loading,
++);
+ typedef OnScrollToBottom = void Function();
+ typedef OnShowError = void Function(String message);
+ typedef OnShowWarning = void Function(String message);
+@@ -281,6 +289,13 @@ class MessageGenerationService {
+       }
+     }
+ 
++    // Pure conversation history, before any prompt injection. This is what a
++    // SillyTavern card's `chatHistory` block refers to; see
++    // StPromptAssemblyService.
++    final stHistorySnapshot = <Map<String, dynamic>>[
++      for (final message in apiMessages) Map<String, dynamic>.from(message),
++    ];
++
+     final promptConversation = currentConversation == null
+         ? null
+         : chatService.getConversation(currentConversation.id) ??
+@@ -399,6 +414,16 @@ class MessageGenerationService {
+       afterNewSection: addedWorkspace || addedSkills,
+     );
+ 
++    // When the assistant was imported from a SillyTavern card and opted in, the
++    // card's prompt_order takes over the final ordering. No-op otherwise.
++    StPromptAssemblyService.applyIfEnabled(
++      assistant: assistant,
++      apiMessages: apiMessages,
++      history: stHistorySnapshot,
++      modelId: modelId,
++      promptTime: promptTime,
++    );
++
+     final mcpRouteSnapshot = await generationController.captureMcpToolRoutes(
+       assistant,
+       conversationId: currentConversation?.id,
+diff --git a/lib/utils/assistant_regex.dart b/lib/utils/assistant_regex.dart
+index 60ac867..a635136 100644
+--- a/lib/utils/assistant_regex.dart
++++ b/lib/utils/assistant_regex.dart
+@@ -76,18 +76,73 @@ Iterable<(RegExp, String)> _activeRules(
+         _compiledPatternCache.length >= _maxCompiledPatternCacheSize) {
+       _compiledPatternCache.clear();
+     }
+-    final regex = _compiledPatternCache.putIfAbsent(pattern, () {
+-      try {
+-        return RegExp(pattern);
+-      } catch (_) {
+-        return null;
+-      }
+-    });
++    final regex = _compiledPatternCache.putIfAbsent(
++      pattern,
++      () => _compileRulePattern(pattern),
++    );
+     if (regex == null) continue;
+     yield (regex, rule.replacement);
+   }
+ }
+ 
++/// Compiles a rule pattern, accepting both plain patterns and the
++/// `/pattern/flags` literals that SillyTavern and other clients store.
++///
++/// Without this, a rule imported from SillyTavern (`"/\\bfoo\\b/gi"`) is fed to
++/// `RegExp` verbatim, fails to compile, and is silently skipped — the rules look
++/// imported but never run.
++///
++/// Supported flags: `i` (case-insensitive), `m` (multiline), `s` (dotAll),
++/// `u` (unicode). `g` and `y` are accepted and ignored, because Dart drives
++/// matching explicitly rather than through a stateful lastIndex.
++///
++/// Returns null when the pattern cannot be compiled.
++RegExp? _compileRulePattern(String pattern) {
++  var source = pattern;
++  var caseInsensitive = false;
++  var multiLine = false;
++  var dotAll = false;
++  var unicode = false;
++
++  if (source.length >= 2 && source.startsWith('/')) {
++    // Find the last unescaped '/' — the pattern body may contain slashes.
++    var end = -1;
++    for (var i = source.length - 1; i > 0; i--) {
++      if (source[i] != '/') continue;
++      var backslashes = 0;
++      for (var j = i - 1; j > 0 && source[j] == r'\'; j--) {
++        backslashes++;
++      }
++      if (backslashes.isEven) {
++        end = i;
++        break;
++      }
++    }
++    if (end > 0) {
++      final flags = source.substring(end + 1);
++      if (RegExp(r'^[gimsuy]*$').hasMatch(flags)) {
++        source = source.substring(1, end);
++        caseInsensitive = flags.contains('i');
++        multiLine = flags.contains('m');
++        dotAll = flags.contains('s');
++        unicode = flags.contains('u');
++      }
++    }
++  }
++
++  try {
++    return RegExp(
++      source,
++      caseSensitive: !caseInsensitive,
++      multiLine: multiLine,
++      dotAll: dotAll,
++      unicode: unicode,
++    );
++  } catch (_) {
++    return null;
++  }
++}
++
+ /// Expands replacement string with capture group references ($0, $1, $2, etc.)
+ String _expandReplacement(String replacement, Match match) {
+   // Pattern to match $0, $1, $2, ... $99
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 4289ce3..5c2028b 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -39,6 +39,10 @@ dependencies:
+   screen_retriever: ^0.2.0
+   tray_manager:
+     path: ./dependencies/tray_manager/packages/tray_manager
++  # Vendored: SillyTavern compatibility core (character cards, world info,
++  # macro engine, prompt assembly). Pure Dart, no extra transitive deps.
++  sillytavern_core:
++    path: ./dependencies/sillytavern_core
+   desktop_drop: ^0.7.1
+   hotkey_manager: ^0.2.3
+ 

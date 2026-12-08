@@ -1,0 +1,17 @@
+name: sillytavern_core
+description: >-
+  SillyTavern compatibility core for Kelivo: character card (v1/v2/v3), world
+  info, generation presets, regex scripts, macro engine and prompt assembly,
+  re-implemented in dependency-free pure Dart.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+# Deliberately zero runtime dependencies: the whole point of this package is
+# that it can be dropped into Kelivo (or a CI job) and compiled anywhere,
+# including inside the on-device Linux sandbox, with no resolution step.
+dependencies: {}
+
+dev_dependencies: {}

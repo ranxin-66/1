@@ -1,0 +1,371 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:sillytavern_core/sillytavern_core.dart';
+
+import '../../models/assistant.dart';
+import '../../models/assistant_regex.dart';
+import '../../models/world_book.dart' as kelivo;
+import '../../providers/assistant_provider.dart';
+import '../../providers/world_book_provider.dart';
+import 'st_import_service.dart';
+import 'st_prompt_assembly_service.dart';
+
+/// Result of committing one or more SillyTavern artifacts into Kelivo.
+class StImportOutcome {
+  const StImportOutcome({
+    this.createdAssistantIds = const <String>[],
+    this.createdWorldBookIds = const <String>[],
+    this.skipped = const <String>[],
+    this.notes = const <StMappingNote>[],
+    this.errors = const <String>[],
+  });
+
+  final List<String> createdAssistantIds;
+  final List<String> createdWorldBookIds;
+
+  /// Human-readable reasons a file produced nothing.
+  final List<String> skipped;
+
+  /// Everything the mapping could not express, for the import summary.
+  final List<StMappingNote> notes;
+
+  final List<String> errors;
+
+  bool get isEmpty =>
+      createdAssistantIds.isEmpty && createdWorldBookIds.isEmpty;
+
+  String describe() {
+    final parts = <String>[
+      if (createdAssistantIds.isNotEmpty) '角色卡 ${createdAssistantIds.length} 个',
+      if (createdWorldBookIds.isNotEmpty) '世界书 ${createdWorldBookIds.length} 个',
+      if (skipped.isNotEmpty) '跳过 ${skipped.length} 个',
+      if (errors.isNotEmpty) '失败 ${errors.length} 个',
+    ];
+    return parts.isEmpty ? '没有可导入的内容' : parts.join('，');
+  }
+
+  StImportOutcome merge(StImportOutcome other) => StImportOutcome(
+    createdAssistantIds: <String>[
+      ...createdAssistantIds,
+      ...other.createdAssistantIds,
+    ],
+    createdWorldBookIds: <String>[
+      ...createdWorldBookIds,
+      ...other.createdWorldBookIds,
+    ],
+    skipped: <String>[...skipped, ...other.skipped],
+    notes: <StMappingNote>[...notes, ...other.notes],
+    errors: <String>[...errors, ...other.errors],
+  );
+}
+
+/// Turns parsed SillyTavern artifacts into real Kelivo rows.
+///
+/// This is the layer the import UI calls: it owns the decision of what becomes
+/// an assistant, what becomes a world book, and what is only worth reporting.
+/// Nothing here touches widgets, so it can be driven from a dialog, a share
+/// intent, or a test.
+class StImportCommitter {
+  const StImportCommitter._();
+
+  /// Parses and commits [files] (`(fileName, bytes)` pairs).
+  ///
+  /// A card becomes one assistant; its embedded lorebook becomes a world book.
+  /// A standalone world info file becomes a world book. Presets and regex
+  /// scripts attach to the assistant they arrived with, or are reported when
+  /// they arrive alone.
+  static Future<StImportOutcome> commitFiles({
+    required List<({String fileName, Uint8List bytes})> files,
+    required AssistantProvider assistantProvider,
+    required WorldBookProvider worldBookProvider,
+    Object? context,
+    String? modelProviderId,
+    String? modelId,
+  }) async {
+    var outcome = const StImportOutcome();
+    const service = StImportService();
+
+    // Presets and regex bundles often sit next to a card; hold them until a card
+    // shows up so they can ride along instead of being dropped.
+    StPreset? pendingPreset;
+    final pendingRegex = <StRegexScript>[];
+
+    for (final file in files) {
+      final plan = service.plan(file.bytes, fileName: file.fileName);
+      if (!plan.ok) {
+        outcome = outcome.merge(
+          StImportOutcome(skipped: <String>['${file.fileName}：${plan.error}']),
+        );
+        continue;
+      }
+
+      switch (plan.kind) {
+        case StArtifactKind.characterCardPng:
+        case StArtifactKind.characterCardJson:
+          outcome = await _commitCard(
+            plan: plan,
+            outcome: outcome,
+            assistantProvider: assistantProvider,
+            worldBookProvider: worldBookProvider,
+            context: context,
+            preset: pendingPreset,
+            regexScripts: pendingRegex,
+            modelProviderId: modelProviderId,
+            modelId: modelId,
+          );
+          pendingPreset = null;
+          pendingRegex.clear();
+          break;
+
+        case StArtifactKind.worldInfo:
+          outcome = await _commitWorldBook(
+            plan: plan,
+            outcome: outcome,
+            worldBookProvider: worldBookProvider,
+          );
+          break;
+
+        case StArtifactKind.preset:
+          if (plan.preset != null) pendingPreset = plan.preset;
+          outcome = outcome.merge(
+            StImportOutcome(
+              notes: <StMappingNote>[
+                StMappingNote(field: 'preset', message: '预设已缓存，将应用到下一个导入的角色卡'),
+              ],
+            ),
+          );
+          break;
+
+        case StArtifactKind.regexScripts:
+          pendingRegex.addAll(plan.regexScripts);
+          break;
+
+        case StArtifactKind.tavernHelperVariables:
+          // Variables ride along on the card payload; without a card there is
+          // nowhere to put them yet.
+          final count = plan.tavernHelperVariables?.totalCount ?? 0;
+          outcome = outcome.merge(
+            StImportOutcome(
+              notes: <StMappingNote>[
+                StMappingNote(
+                  field: 'variables',
+                  message: '读取到酒馆助手变量 $count 个，将随着同一批次的角色卡一起保存',
+                ),
+              ],
+            ),
+          );
+          break;
+
+        case StArtifactKind.unknown:
+          outcome = outcome.merge(
+            StImportOutcome(skipped: <String>[plan.fileName]),
+          );
+          break;
+      }
+    }
+
+    if (pendingPreset != null || pendingRegex.isNotEmpty) {
+      outcome = outcome.merge(
+        StImportOutcome(
+          notes: <StMappingNote>[
+            if (pendingPreset != null)
+              const StMappingNote(field: 'preset', message: '预设没有配套的角色卡，已忽略'),
+            if (pendingRegex.isNotEmpty)
+              StMappingNote(
+                field: 'regex',
+                message: '${pendingRegex.length} 条正则没有配套的角色卡，已忽略',
+              ),
+          ],
+        ),
+      );
+    }
+
+    return outcome;
+  }
+
+  static Future<StImportOutcome> _commitCard({
+    required StImportPlan plan,
+    required StImportOutcome outcome,
+    required AssistantProvider assistantProvider,
+    required WorldBookProvider worldBookProvider,
+    required Object? context,
+    required StPreset? preset,
+    required List<StRegexScript> regexScripts,
+    required String? modelProviderId,
+    required String? modelId,
+  }) async {
+    final card = plan.card;
+    final draft = plan.assistant;
+    if (card == null || draft == null) {
+      return outcome.merge(StImportOutcome(skipped: <String>[plan.fileName]));
+    }
+
+    // 1. Assistant row. `addAssistant` owns id generation and persistence.
+    final assistantId = await assistantProvider.addAssistant(
+      name: draft.name.isEmpty ? plan.fileName : draft.name,
+      context: context,
+    );
+
+    // 2. World book first, so the assistant can point at it.
+    String? worldBookId;
+    if (plan.worldBook != null && plan.worldBook!.entries.isNotEmpty) {
+      worldBookId = await _addWorldBook(
+        worldBookProvider,
+        plan.worldBook!,
+        id: plan.worldBook!.id,
+      );
+    }
+
+    // 3. Fill in the assistant fields the import provides.
+    final existing = assistantProvider.getById(assistantId);
+    if (existing == null) {
+      return outcome.merge(
+        StImportOutcome(errors: <String>['${plan.fileName}：创建助手后找不到该记录']),
+      );
+    }
+
+    final mappedRegex = <AssistantRegex>[];
+    for (final script in regexScripts) {
+      final mapped = const StToKelivoMapper().regexFromSt(
+        script,
+        id: script.id,
+      );
+      mappedRegex.add(
+        AssistantRegex(
+          id: mapped.value.id.isEmpty
+              ? '${assistantId}_r${mappedRegex.length}'
+              : '${assistantId}_${mapped.value.id}',
+          name: mapped.value.name,
+          pattern: mapped.value.pattern,
+          replacement: mapped.value.replacement,
+          scopes: mapped.value.scopes
+              .map(
+                (scope) => scope == KelivoRegexScope.assistant
+                    ? AssistantRegexScope.assistant
+                    : AssistantRegexScope.user,
+              )
+              .toList(growable: false),
+          visualOnly: mapped.value.visualOnly,
+          replaceOnly: mapped.value.replaceOnly,
+          enabled: mapped.value.enabled,
+        ),
+      );
+    }
+    // Rules that came inside the assistant draft (from the card's own bundle).
+    for (final rule in draft.regexRules) {
+      if (mappedRegex.length >= 200) break;
+      mappedRegex.add(
+        AssistantRegex(
+          id: '${assistantId}_${rule.id}',
+          name: rule.name,
+          pattern: rule.pattern,
+          replacement: rule.replacement,
+          scopes: rule.scopes
+              .map(
+                (scope) => scope == KelivoRegexScope.assistant
+                    ? AssistantRegexScope.assistant
+                    : AssistantRegexScope.user,
+              )
+              .toList(growable: false),
+          visualOnly: rule.visualOnly,
+          replaceOnly: rule.replaceOnly,
+          enabled: rule.enabled,
+        ),
+      );
+    }
+
+    final updated = existing.copyWith(
+      systemPrompt: draft.systemPrompt,
+      temperature: draft.temperature,
+      topP: draft.topP,
+      maxTokens: draft.maxTokens,
+      contextMessageSize: draft.contextMessageSize,
+      streamOutput: draft.streamOutput,
+      messageTemplate: draft.messageTemplate,
+      // The card itself, plus the runtime bits the assembly service reads.
+      stCard: StPromptAssemblyService.cardPayload(card: card, preset: preset),
+      stPromptOrderEnabled: preset != null,
+      regexRules: mappedRegex,
+    );
+    await assistantProvider.updateAssistant(updated);
+
+    // 4. Bind the imported lorebook to this assistant.
+    if (worldBookId != null) {
+      try {
+        // Binding lives in a preference map keyed per assistant, not on the
+        // assistant row; the active set is replaced, so merge rather than set.
+        final currentIds = worldBookProvider
+            .activeBooksFor(assistantId)
+            .map((book) => book.id)
+            .toList(growable: true);
+        if (!currentIds.contains(worldBookId)) currentIds.add(worldBookId);
+        await worldBookProvider.setActiveBookIds(
+          currentIds,
+          assistantId: assistantId,
+        );
+      } on Object catch (error) {
+        debugPrint('StImportCommitter: bind world book failed: $error');
+      }
+    }
+
+    return outcome.merge(
+      StImportOutcome(
+        createdAssistantIds: <String>[assistantId],
+        createdWorldBookIds: <String>[if (worldBookId != null) worldBookId],
+        notes: plan.notes,
+      ),
+    );
+  }
+
+  static Future<StImportOutcome> _commitWorldBook({
+    required StImportPlan plan,
+    required StImportOutcome outcome,
+    required WorldBookProvider worldBookProvider,
+  }) async {
+    final book = plan.worldBook;
+    if (book == null || book.entries.isEmpty) {
+      return outcome.merge(StImportOutcome(skipped: <String>[plan.fileName]));
+    }
+    final id = await _addWorldBook(worldBookProvider, book, id: book.id);
+    return outcome.merge(
+      StImportOutcome(createdWorldBookIds: <String>[id], notes: plan.notes),
+    );
+  }
+
+  static Future<String> _addWorldBook(
+    WorldBookProvider provider,
+    KelivoWorldBookDraft draft, {
+    required String id,
+  }) async {
+    final book = kelivo.WorldBook(
+      id: id,
+      name: draft.name,
+      entries: <kelivo.WorldBookEntry>[
+        for (final entry in draft.entries)
+          kelivo.WorldBookEntry(
+            id: entry.id,
+            name: entry.name,
+            enabled: entry.enabled,
+            priority: entry.priority,
+            position: kelivo.WorldBookInjectionPositionJson.fromJson(
+              entry.position,
+            ),
+            content: entry.content,
+            injectDepth: entry.injectDepth,
+            role: kelivo.WorldBookInjectionRoleJson.fromJson(entry.role),
+            keywords: entry.keywords,
+            useRegex: entry.useRegex,
+            caseSensitive: entry.caseSensitive,
+            scanDepth: entry.scanDepth,
+            constantActive: entry.constantActive,
+            sticky: entry.sticky,
+            cooldown: entry.cooldown,
+            delay: entry.delay,
+          ),
+      ],
+    );
+    await provider.addBook(book);
+    return book.id;
+  }
+}

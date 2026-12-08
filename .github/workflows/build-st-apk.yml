@@ -1,0 +1,268 @@
+name: Release APK
+
+# 推一个 v* 标签 → 构建三个 ABI 的 APK → 建 GitHub Release 并把附件挂上去。
+# 也可以在 Actions 页面手动触发，选择是否发布。
+#
+# 需要的 secrets（都可选，缺了会自动降级，见 README/BUILD.md）：
+#   SIGN_KEYSTORE_BASE64  - android/app/key.jks 的 base64
+#   KEYSTORE_PASSWORD     - storePassword
+#   KEY_ALIAS             - keyAlias
+#   KEY_PASSWORD          - keyPassword
+#   SILICONFLOW_KEY       - 可选，注入 lib/secrets/fallback.dart
+
+env:
+  FLUTTER_VERSION: "3.47.6"
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "构建完成后发布到 Release"
+        required: false
+        default: true
+        type: boolean
+      tag_name:
+        description: "Release 标签（如 v1.3.9-st.1）；留空则不发 Release"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "标记为预发布"
+        required: false
+        default: false
+        type: boolean
+      skip_version_check:
+        description: "跳过 pubspec 与 tag 的版本一致性检查"
+        required: false
+        default: false
+        type: boolean
+
+# 同一标签重复推送时让新的运行接管旧的，但不要中途取消正在发版的运行。
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build APK
+    # 必须是 x86_64 runner：Flutter 官方不发 arm64 Linux SDK，Android 的 aapt2
+    # 也只有 x86_64 二进制。
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      # lib/secrets/fallback.dart 在 .gitignore 里，干净检出不存在。
+      # 上游 CI 也是在这里生成它；缺省空串，不影响编译。
+      - name: Generate secrets fallback
+        env:
+          SILICONFLOW_KEY: ${{ secrets.SILICONFLOW_KEY }}
+        run: |
+          mkdir -p lib/secrets
+          cat > lib/secrets/fallback.dart <<EOF
+          const String siliconflowFallbackKey = '${SILICONFLOW_KEY}';
+          EOF
+          echo "fallback.dart 已生成（密钥长度 ${#SILICONFLOW_KEY}）"
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      # 兼容层是纯 Dart、零依赖，能在打 APK 之前单独验。
+      # 这一关是硬门禁：解析器坏了就别浪费十分钟打包。
+      - name: Verify SillyTavern compatibility layer
+        run: |
+          cd dependencies/sillytavern_core
+          dart analyze lib
+          dart run tool/verify.dart
+
+      # Kelivo 本体的类型检查目前只告警不拦：sillytavern 接线那 6 个文件还没有
+      # 经过一次完整的 flutter analyze。真正的编译门禁是下面的 Gradle 步骤。
+      # 等 `dart analyze lib` 干净之后，把 continue-on-error 删掉。
+      - name: Analyze Kelivo (advisory)
+        continue-on-error: true
+        run: dart analyze lib
+
+      - name: Version guard
+        if: ${{ github.event_name == 'push' || inputs.skip_version_check != true }}
+        env:
+          REQUESTED_TAG: ${{ inputs.tag_name }}
+        run: |
+          RAW=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | tr -d ' \r')
+          BASE="${RAW%%+*}"
+          echo "pubspec version: $RAW (base $BASE)"
+
+          TAG="$GITHUB_REF_NAME"
+          if [ -n "$REQUESTED_TAG" ]; then TAG="$REQUESTED_TAG"; fi
+
+          case "$TAG" in
+            v*) TAGVER="${TAG#v}"; TAGVER="${TAGVER%%-*}" ;;
+            *)  echo "标签 '$TAG' 不以 v 开头，跳过一致性检查"; exit 0 ;;
+          esac
+
+          echo "tag version: $TAGVER"
+          if [ "$TAGVER" != "$BASE" ]; then
+            echo "::error::标签版本 $TAGVER 与 pubspec.yaml 的 $BASE 不一致。先改 pubspec 再打标签，或用 skip_version_check 跳过。"
+            exit 1
+          fi
+
+      - name: Configure signing
+        id: signing
+        env:
+          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGN_KEYSTORE_BASE64" ]; then
+            echo "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
+            {
+              echo "storeFile=key.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > android/key.properties
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "✅ 使用仓库里的正式签名密钥"
+          else
+            # 没有正式密钥时现生成一个一次性密钥。APK 能装能跑，但每次构建签名
+            # 都不同 —— 覆盖安装会失败，必须先卸载。Release 说明里会写清楚。
+            PASSPHRASE="kelivo-st-$(date +%s)-$RANDOM"
+            keytool -genkeypair -v \
+              -keystore android/app/key.jks -storetype JKS \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias kelivo-st \
+              -storepass "$PASSPHRASE" -keypass "$PASSPHRASE" \
+              -dname "CN=Kelivo ST, OU=CI, O=Kelivo, L=NA, ST=NA, C=CN"
+            {
+              echo "storeFile=key.jks"
+              echo "storePassword=$PASSPHRASE"
+              echo "keyAlias=kelivo-st"
+              echo "keyPassword=$PASSPHRASE"
+            } > android/key.properties
+            echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "::warning::没有配置 SIGN_KEYSTORE_BASE64，使用一次性签名密钥。跨版本覆盖安装会失败。"
+          fi
+
+      - name: Build split APKs
+        run: flutter build apk --release --split-per-abi
+
+      - name: Rename and checksum
+        run: |
+          RAW=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | tr -d ' \r')
+          BASE="${RAW%%+*}"
+          cd build/app/outputs/flutter-apk
+          for file in app-*-release.apk; do
+            abi="${file#app-}"
+            abi="${abi%-release.apk}"
+            mv "$file" "KelivoST_android_${BASE}_${abi}.apk"
+          done
+          sha256sum KelivoST_android_*.apk > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kelivo-st-apk
+          path: |
+            build/app/outputs/flutter-apk/KelivoST_android_*.apk
+            build/app/outputs/flutter-apk/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Signing summary
+        run: |
+          if [ "${{ steps.signing.outputs.mode }}" = "ephemeral" ]; then
+            echo "### ⚠️ 一次性签名" >> "$GITHUB_STEP_SUMMARY"
+            echo "未配置签名密钥，APK 使用本次构建生成的临时密钥。" >> "$GITHUB_STEP_SUMMARY"
+            echo "覆盖安装会失败，需要先卸载旧版本。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ✅ 正式签名" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  release:
+    name: Publish Release
+    needs: build
+    # tag 推送时自动发；手动触发要看 publish_release 且填了标签。
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release && inputs.tag_name != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kelivo-st-apk
+          path: dist
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.tag_name }}
+          FORCE_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          if [ -n "$REQUESTED_TAG" ]; then TAG="$REQUESTED_TAG"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          PRE=false
+          if [ "$FORCE_PRERELEASE" = "true" ]; then PRE=true; fi
+          case "$TAG" in
+            *-st.*|*-beta*|*-rc*) PRE=true ;;
+          esac
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "releasing $TAG (prerelease=$PRE)"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          append_body: true
+          files: |
+            dist/KelivoST_android_*.apk
+            dist/SHA256SUMS.txt
+          body: |
+
+            ## 安装
+
+            按手机的 CPU 选一个，绝大多数机型是 `arm64-v8a`：
+
+            | 文件 | 适用 |
+            | --- | --- |
+            | `KelivoST_android_*_arm64-v8a.apk` | 主流安卓手机（ARM64） |
+            | `KelivoST_android_*_armeabi-v7a.apk` | 老旧 32 位设备 |
+            | `KelivoST_android_*_x86_64.apk` | 模拟器 / x86 平板 |
+
+            校验：`sha256sum -c SHA256SUMS.txt`
+
+            > **注意**：如果本次构建没有配置签名密钥，APK 用的是当次生成的临时密钥。
+            > 覆盖安装旧版本会失败，请先卸载再装。
+
+            ## 许可
+
+            本构建基于 [Kelivo](https://github.com/Chevey339/kelivo) 与 SillyTavern
+            兼容层，两者均为 **AGPL-3.0**。按该许可，分发二进制时必须同时提供对应源码：
+            源码与完整构建方式见本仓库根目录与 `docs/BUILD.md`。
