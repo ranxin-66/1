@@ -1,19 +1,28 @@
 import 'package:flutter/material.dart';
+
 import '../../../l10n/app_localizations.dart';
 import '../../../icons/lucide_adapter.dart';
+
 import 'package:provider/provider.dart';
+
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/providers/assistant_provider.dart';
 import '../../home/controllers/chat_actions.dart';
 import '../../../core/models/assistant.dart';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'assistant_settings_edit_page.dart';
+import 'st_import_launcher.dart';
 import '../widgets/assistant_copy_dialog.dart';
 import '../../../shared/widgets/avatar_image.dart';
 import '../../../core/services/haptics.dart';
+
 import 'package:flutter_slidable/flutter_slidable.dart';
+
 import '../../../shared/widgets/snackbar.dart';
 import '../../../theme/app_font_weights.dart';
+
 import 'package:Kelivo/theme/app_semantic_colors.dart';
 
 class AssistantSettingsPage extends StatelessWidget {
@@ -39,6 +48,17 @@ class AssistantSettingsPage extends StatelessWidget {
         ),
         title: Text(l10n.assistantSettingsPageTitle),
         actions: [
+          // SillyTavern 角色卡导入：PNG/JSON 卡、世界书、预设、正则一次选完。
+          Tooltip(
+            message: '导入角色卡',
+            child: _TactileIconButton(
+              icon: Lucide.Import2,
+              color: cs.onSurface,
+              size: 22,
+              onTap: () => pickAndImportSillyTavern(context),
+            ),
+          ),
+          const SizedBox(width: 4),
           Tooltip(
             message: l10n.assistantSettingsAddSheetSave,
             child: _TactileIconButton(
@@ -135,9 +155,8 @@ class _AssistantCard extends StatelessWidget {
             color: Color.alphaBlend(overlay, baseBg),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant.withValues(
-                alpha: isDark ? 0.12 : 0.08,
-              ),
+              color: Theme.of(context).colorScheme.outlineVariant
+                  .withValues(alpha: isDark ? 0.12 : 0.08),
               width: 0.8,
             ),
           ),
@@ -379,9 +398,8 @@ class _TactileCardState extends State<_TactileCard> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final overlay = _pressed
-        ? (Theme.of(
-            context,
-          ).colorScheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.04))
+        ? (Theme.of(context).colorScheme.onSurface
+              .withValues(alpha: isDark ? 0.06 : 0.04))
         : Colors.transparent;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,

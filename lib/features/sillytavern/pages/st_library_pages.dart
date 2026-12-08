@@ -1,0 +1,341 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../../core/models/assistant.dart';
+import '../../../core/models/assistant_regex.dart';
+import '../../../core/providers/assistant_provider.dart';
+import '../../../core/services/sillytavern/st_prompt_assembly_service.dart';
+import '../../../icons/lucide_adapter.dart';
+
+/// 预设：查看从 SillyTavern 角色卡带进来的生成预设与提示词顺序。
+///
+/// 预设不是一个独立实体 —— 它跟着助手走（存在 `Assistant.stCard` 里），
+/// 所以这一页是按助手聚合的视图，开关直接改助手上的 `stPromptOrderEnabled`。
+class StPresetsPage extends StatelessWidget {
+  const StPresetsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final assistants = context.watch<AssistantProvider>().assistants;
+    final withPreset = assistants.where(_hasPreset).toList(growable: false);
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Lucide.ArrowLeft),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: const Text('预设'),
+      ),
+      body: withPreset.isEmpty
+          ? _EmptyHint(
+              icon: Lucide.FileText,
+              title: '还没有导入预设',
+              body:
+                  '在「助手设置」里导入 SillyTavern 角色卡时，如果同一批文件里有预设，'
+                  '会自动挂到那张卡上。导入后在这里可以看到并开关它的提示词顺序。',
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+              itemCount: withPreset.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final assistant = withPreset[index];
+                return _PresetCard(assistant: assistant);
+              },
+            ),
+    );
+  }
+
+  static bool _hasPreset(Assistant assistant) {
+    final card = assistant.stCard;
+    if (card == null) return false;
+    final preset = card[StPromptAssemblyService.presetKey];
+    return preset is Map;
+  }
+}
+
+class _PresetCard extends StatelessWidget {
+  const _PresetCard({required this.assistant});
+
+  final Assistant assistant;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final card = assistant.stCard ?? const <String, dynamic>{};
+    final preset = (card[StPromptAssemblyService.presetKey] as Map?)
+        ?.cast<String, dynamic>();
+    final prompts = preset?['prompts'];
+    final blockCount = prompts is List ? prompts.length : 0;
+    final order = preset?['prompt_order'];
+    final orderEntries = <String>[];
+    if (order is List) {
+      for (final group in order) {
+        if (group is! Map) continue;
+        final slots = group['order'];
+        if (slots is! List) continue;
+        for (final slot in slots) {
+          if (slot is! Map) continue;
+          if (slot['enabled'] == false) continue;
+          orderEntries.add('${slot['identifier']}');
+        }
+        if (orderEntries.isNotEmpty) break;
+      }
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  assistant.name,
+                  style: TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Switch.adaptive(
+                value: assistant.stPromptOrderEnabled,
+                onChanged: (value) async {
+                  final provider = context.read<AssistantProvider>();
+                  await provider.updateAssistant(
+                    assistant.copyWith(stPromptOrderEnabled: value),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '$blockCount 个提示词块 · ${assistant.stPromptOrderEnabled ? '按卡片顺序装配' : '使用 Kelivo 默认顺序'}',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          if (orderEntries.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final id in orderEntries.take(10))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      id,
+                      style: TextStyle(color: cs.primary, fontSize: 11),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 正则：把所有助手上的正则规则摊平，逐条开关。
+class StRegexLibraryPage extends StatelessWidget {
+  const StRegexLibraryPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final assistants = context
+        .watch<AssistantProvider>()
+        .assistants
+        .where((a) => a.regexRules.isNotEmpty)
+        .toList(growable: false);
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Lucide.ArrowLeft),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: const Text('正则'),
+      ),
+      body: assistants.isEmpty
+          ? const _EmptyHint(
+              icon: Lucide.Code,
+              title: '还没有正则规则',
+              body:
+                  '导入 SillyTavern 角色卡时，同一批文件里的正则脚本会挂到那张卡上。'
+                  '也可以在助手的「正则」标签页里手工添加。',
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+              children: <Widget>[
+                for (final assistant in assistants)
+                  _AssistantRegexGroup(assistant: assistant),
+              ],
+            ),
+    );
+  }
+}
+
+class _AssistantRegexGroup extends StatelessWidget {
+  const _AssistantRegexGroup({required this.assistant});
+
+  final Assistant assistant;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 4),
+            child: Text(
+              '${assistant.name} · ${assistant.regexRules.length} 条',
+              style: TextStyle(
+                color: cs.onSurface,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          for (final rule in assistant.regexRules)
+            _RegexRow(assistant: assistant, rule: rule),
+        ],
+      ),
+    );
+  }
+}
+
+class _RegexRow extends StatelessWidget {
+  const _RegexRow({required this.assistant, required this.rule});
+
+  final Assistant assistant;
+  final AssistantRegex rule;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () async {
+        final provider = context.read<AssistantProvider>();
+        final updated = <AssistantRegex>[
+          for (final item in assistant.regexRules)
+            if (item.id == rule.id)
+              item.copyWith(enabled: !item.enabled)
+            else
+              item,
+        ];
+        await provider.updateAssistant(assistant.copyWith(regexRules: updated));
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              rule.enabled ? Lucide.CheckCircle : Lucide.XCircle,
+              size: 18,
+              color: rule.enabled ? cs.primary : secondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    rule.name.isEmpty ? '未命名规则' : rule.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: cs.onSurface, fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    rule.pattern,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: secondary,
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyHint extends StatelessWidget {
+  const _EmptyHint({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(icon, size: 42, color: secondary),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: TextStyle(
+                color: cs.onSurface,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              body,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: secondary, fontSize: 12, height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
