@@ -1356,6 +1356,15 @@ class _WorldBookEntryEditDialogState extends State<_WorldBookEntryEditDialog> {
                       sticky: _sticky,
                       cooldown: _cooldown,
                       delay: _delay,
+                      secondaryKeywords:
+                          base?.secondaryKeywords ?? const <String>[],
+                      selectiveLogic: base?.selectiveLogic ?? 0,
+                      useProbability: base?.useProbability ?? false,
+                      probability: base?.probability ?? 100,
+                      group: base?.group ?? '',
+                      groupWeight: base?.groupWeight ?? 100,
+                      groupOverride: base?.groupOverride ?? false,
+                      matchWholeWords: base?.matchWholeWords ?? false,
                     ),
                   );
                 },
