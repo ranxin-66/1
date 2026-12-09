@@ -113,6 +113,20 @@ WorldBookImportResult? parseWorldBookImport(
         sticky: (entry['sticky'] as int? ?? 0).clamp(0, 10000),
         cooldown: (entry['cooldown'] as int? ?? 0).clamp(0, 10000),
         delay: (entry['delay'] as int? ?? 0).clamp(0, 10000),
+        secondaryKeywords: switch (entry['keysecondary']) {
+          final List<Object?> list => list
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false),
+          _ => const <String>[],
+        },
+        selectiveLogic: (entry['selectiveLogic'] as int? ?? 0).clamp(0, 3),
+        useProbability: (entry['useProbability'] as bool?) ?? false,
+        probability: (entry['probability'] as int? ?? 100).clamp(0, 100),
+        group: (entry['group'] as String?) ?? '',
+        groupWeight: (entry['groupWeight'] as int? ?? 100).clamp(0, 10000),
+        groupOverride: (entry['groupOverride'] as bool?) ?? false,
+        matchWholeWords: (entry['matchWholeWords'] as bool?) ?? false,
       );
       imported.add(converted);
     }
