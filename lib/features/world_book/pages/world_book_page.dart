@@ -1658,6 +1658,18 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
                         sticky: _sticky,
                         cooldown: _cooldown,
                         delay: _delay,
+                        // Preserve SillyTavern-only knobs the sheet does not
+                        // edit yet; rebuilding the entry used to reset them.
+                        secondaryKeywords:
+                            widget.entry?.secondaryKeywords ??
+                            const <String>[],
+                        selectiveLogic: widget.entry?.selectiveLogic ?? 0,
+                        useProbability: widget.entry?.useProbability ?? false,
+                        probability: widget.entry?.probability ?? 100,
+                        group: widget.entry?.group ?? '',
+                        groupWeight: widget.entry?.groupWeight ?? 100,
+                        groupOverride: widget.entry?.groupOverride ?? false,
+                        matchWholeWords: widget.entry?.matchWholeWords ?? false,
                       );
                       Navigator.of(context).pop(result);
                     },
