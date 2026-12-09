@@ -75,6 +75,26 @@ class WorldBookEntry {
   final int cooldown;
   final int delay;
 
+  // ---- SillyTavern parity (all optional; existing books keep working) ----
+  //
+  // Kelivo's engine used to match primary keys only. These fields let an
+  // imported lorebook behave like it does in SillyTavern: secondary-key logic,
+  // activation probability, inclusion groups and whole-word matching.
+  final List<String> secondaryKeywords;
+
+  /// 0 = AND_ANY, 1 = NOT_ALL, 2 = NOT_ANY, 3 = AND_ALL.
+  final int selectiveLogic;
+
+  final bool useProbability;
+  final int probability;
+
+  /// Inclusion group: at most one active entry survives per group.
+  final String group;
+  final int groupWeight;
+  final bool groupOverride;
+
+  final bool matchWholeWords;
+
   const WorldBookEntry({
     required this.id,
     this.name = '',
@@ -92,7 +112,21 @@ class WorldBookEntry {
     this.sticky = 0,
     this.cooldown = 0,
     this.delay = 0,
+    this.secondaryKeywords = const <String>[],
+    this.selectiveLogic = 0,
+    this.useProbability = false,
+    this.probability = 100,
+    this.group = '',
+    this.groupWeight = 100,
+    this.groupOverride = false,
+    this.matchWholeWords = false,
   });
+
+  /// SillyTavern's `world_info_logic`
+  static const int logicAndAny = 0;
+  static const int logicNotAll = 1;
+  static const int logicNotAny = 2;
+  static const int logicAndAll = 3;
 
   WorldBookEntry copyWith({
     String? id,
@@ -111,6 +145,14 @@ class WorldBookEntry {
     int? sticky,
     int? cooldown,
     int? delay,
+    List<String>? secondaryKeywords,
+    int? selectiveLogic,
+    bool? useProbability,
+    int? probability,
+    String? group,
+    int? groupWeight,
+    bool? groupOverride,
+    bool? matchWholeWords,
   }) {
     return WorldBookEntry(
       id: id ?? this.id,
@@ -129,6 +171,14 @@ class WorldBookEntry {
       sticky: sticky ?? this.sticky,
       cooldown: cooldown ?? this.cooldown,
       delay: delay ?? this.delay,
+      secondaryKeywords: secondaryKeywords ?? this.secondaryKeywords,
+      selectiveLogic: selectiveLogic ?? this.selectiveLogic,
+      useProbability: useProbability ?? this.useProbability,
+      probability: probability ?? this.probability,
+      group: group ?? this.group,
+      groupWeight: groupWeight ?? this.groupWeight,
+      groupOverride: groupOverride ?? this.groupOverride,
+      matchWholeWords: matchWholeWords ?? this.matchWholeWords,
     );
   }
 
@@ -149,6 +199,14 @@ class WorldBookEntry {
     'sticky': sticky,
     'cooldown': cooldown,
     'delay': delay,
+    'secondaryKeywords': secondaryKeywords,
+    'selectiveLogic': selectiveLogic,
+    'useProbability': useProbability,
+    'probability': probability,
+    'group': group,
+    'groupWeight': groupWeight,
+    'groupOverride': groupOverride,
+    'matchWholeWords': matchWholeWords,
   };
 
   static WorldBookEntry fromJson(Map<String, dynamic> json) {
@@ -176,6 +234,19 @@ class WorldBookEntry {
       sticky: ((json['sticky'] as int?) ?? 0).clamp(0, 10000),
       cooldown: ((json['cooldown'] as int?) ?? 0).clamp(0, 10000),
       delay: ((json['delay'] as int?) ?? 0).clamp(0, 10000),
+      secondaryKeywords: (json['secondaryKeywords'] is List)
+          ? (json['secondaryKeywords'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList(growable: false)
+          : const <String>[],
+      selectiveLogic: ((json['selectiveLogic'] as int?) ?? 0).clamp(0, 3),
+      useProbability: (json['useProbability'] as bool?) ?? false,
+      probability: ((json['probability'] as int?) ?? 100).clamp(0, 100),
+      group: (json['group'] as String?) ?? '',
+      groupWeight: ((json['groupWeight'] as int?) ?? 100).clamp(0, 10000),
+      groupOverride: (json['groupOverride'] as bool?) ?? false,
+      matchWholeWords: (json['matchWholeWords'] as bool?) ?? false,
     );
   }
 }
