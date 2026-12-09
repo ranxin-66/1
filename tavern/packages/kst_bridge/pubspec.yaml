@@ -1,0 +1,11 @@
+name: kst_bridge
+description: Adapters between Kelivo's existing world-book / chat models and the kst_core tavern engine.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  kst_core:
+    path: ../kst_core

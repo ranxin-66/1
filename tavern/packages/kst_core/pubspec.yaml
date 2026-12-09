@@ -1,0 +1,13 @@
+name: kst_core
+description: Kelivo-Tavern core engine — SillyTavern-compatible character cards, world info, macros and prompt assembly.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+# Deliberately dependency-free: the engine only needs dart:core, dart:convert,
+# dart:typed_data and dart:math. That keeps it usable from the Flutter app
+# without adding transitive weight, and it can be unit-tested offline.
+dependencies: {}
+
