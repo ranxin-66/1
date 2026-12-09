@@ -83,14 +83,15 @@ class HomeMobileScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
     return InteractiveDrawer(
       controller: drawerController,
       side: DrawerSide.left,
       drawerWidth: MediaQuery.sizeOf(context).width * 0.75,
-      scrimColor: cs.onSurface,
-      maxScrimOpacity: 0.12,
+      // The scrim must be a *darkening* layer. `colorScheme.scrim` (black) is
+      // the right semantic; the previous `onSurface` turned into a near-white
+      // wash on dark themes and, at 12% opacity, was invisible — the drawer
+      // and the chat behind it read as two panels sitting side by side.
+      maxScrimOpacity: 0.48,
       barrierDismissible: true,
       drawer: SideDrawer(
         userName: context.watch<UserProvider>().name,
