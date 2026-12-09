@@ -158,6 +158,14 @@ class KelivoWorldBookEntry {
     this.sticky = 0,
     this.cooldown = 0,
     this.delay = 0,
+    this.secondaryKeywords = const <String>[],
+    this.selectiveLogic = 0,
+    this.useProbability = false,
+    this.probability = 100,
+    this.group = '',
+    this.groupWeight = 100,
+    this.groupOverride = false,
+    this.matchWholeWords = false,
   });
 
   final String id;
@@ -188,6 +196,17 @@ class KelivoWorldBookEntry {
   final int cooldown;
   final int delay;
 
+  /// Secondary keys + logic, probability, inclusion group and whole-word
+  /// matching now survive the trip into Kelivo.
+  final List<String> secondaryKeywords;
+  final int selectiveLogic;
+  final bool useProbability;
+  final int probability;
+  final String group;
+  final int groupWeight;
+  final bool groupOverride;
+  final bool matchWholeWords;
+
   Map<String, Object?> toJson() => <String, Object?>{
         'id': id,
         'name': name,
@@ -205,6 +224,14 @@ class KelivoWorldBookEntry {
         'sticky': sticky,
         'cooldown': cooldown,
         'delay': delay,
+        'secondaryKeywords': secondaryKeywords,
+        'selectiveLogic': selectiveLogic,
+        'useProbability': useProbability,
+        'probability': probability,
+        'group': group,
+        'groupWeight': groupWeight,
+        'groupOverride': groupOverride,
+        'matchWholeWords': matchWholeWords,
       };
 }
 
@@ -594,44 +621,14 @@ class StToKelivoMapper {
       );
     }
 
-    if (entry.useProbability && entry.probability < 100) {
-      notes.add(
-        StMappingNote(
-          field: 'probability',
-          message:
-              'entry "${entry.comment}" has a ${entry.probability}% activation '
-              'chance; Kelivo activates deterministically',
-        ),
-      );
-    }
-    if (entry.keySecondary.isNotEmpty) {
-      notes.add(
-        StMappingNote(
-          field: 'keysecondary',
-          message: 'entry "${entry.comment}" has secondary keys (logic '
-              '${entry.selectiveLogic.name}); Kelivo matches primary keys only',
-        ),
-      );
-    }
-    if (entry.group.isNotEmpty) {
-      notes.add(
-        StMappingNote(
-          field: 'group',
-          message: 'entry "${entry.comment}" belongs to group "${entry.group}" '
-              '(inclusion group), which Kelivo does not model',
-        ),
-      );
-    }
-    if (entry.matchWholeWords == true) {
-      notes.add(
-        StMappingNote(
-          field: 'matchWholeWords',
-          message:
-              'entry "${entry.comment}" requires whole-word matching; Kelivo '
-              'matches substrings',
-        ),
-      );
-    }
+    // Secondary keys, probability, inclusion groups and whole-word matching are
+    // carried through the model now, so they no longer need a lossy note.
+    final selectiveLogic = switch (entry.selectiveLogic) {
+      WorldInfoSelectiveLogic.andAny => 0,
+      WorldInfoSelectiveLogic.notAll => 1,
+      WorldInfoSelectiveLogic.notAny => 2,
+      WorldInfoSelectiveLogic.andAll => 3,
+    };
 
     return KelivoWorldBookEntry(
       id: 'st_${entry.uid}_$index',
@@ -652,6 +649,14 @@ class StToKelivoMapper {
       sticky: entry.sticky,
       cooldown: entry.cooldown,
       delay: entry.delay,
+      secondaryKeywords: entry.keySecondary,
+      selectiveLogic: selectiveLogic,
+      useProbability: entry.useProbability,
+      probability: entry.probability.clamp(0, 100),
+      group: entry.group,
+      groupWeight: entry.groupWeight.clamp(0, 10000),
+      groupOverride: entry.groupOverride,
+      matchWholeWords: entry.matchWholeWords ?? false,
     );
   }
 
