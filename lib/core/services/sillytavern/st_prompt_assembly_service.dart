@@ -23,11 +23,30 @@ import '../../models/assistant.dart';
 ///   rewrites `apiMessages` in place, so no call site has to change its
 ///   variables or control flow. If anything goes wrong it logs and leaves the
 ///   original messages alone.
+///
+/// ## Two things this service must never break
+///
+/// **Tool turns.** A conversation that used MCP / local tools carries messages
+/// with `role: tool` and `tool_calls`. SillyTavern's prompt-order model has no
+/// concept of those, and rebuilding the list as `{role, content}` pairs would
+/// drop the call ids — the provider then rejects the request. When the history
+/// contains tool turns the service leaves Kelivo's order alone and says so,
+/// because a reordered prompt is worth less than a working tool call.
+///
+/// **Injected context.** Memory, search results, instructions, world book and
+/// skills arrive as extra messages appended after the history. They are handed
+/// to the pipeline through the `worldInfoAfter` slot, and then verified: if the
+/// card's `prompt_order` dropped that slot, the block is re-inserted right after
+/// the first system message instead of vanishing.
 class StPromptAssemblyService {
   const StPromptAssemblyService._();
 
   /// Marker key used inside `Assistant.stCard` to carry an imported preset.
   static const String presetKey = '__kelivoPreset';
+
+  /// One-entry cache: a long card is re-parsed on every generation otherwise.
+  static String? _cachedCardKey;
+  static CharaCard? _cachedCard;
 
   /// Rewrites [apiMessages] into SillyTavern's prompt order when the assistant
   /// opted in. Safe to call unconditionally: it is a no-op otherwise.
@@ -48,34 +67,42 @@ class StPromptAssemblyService {
     if (cardJson == null) return;
 
     try {
-      final card = CharaCard.fromJson(
-        _asMap(cardJson)['card'] is Map
-            ? _asMap(_asMap(cardJson)['card'])
-            : _asMap(cardJson),
-      );
+      // --- Guard: tool turns cannot survive a rebuild -----------------------
+      if (_hasToolTurns(history)) {
+        debugPrint(
+          'StPromptAssemblyService: history contains tool turns, keeping '
+          "Kelivo's order so tool_call ids stay intact",
+        );
+        return;
+      }
+
+      final card = _parseCard(cardJson);
       final preset = _presetFor(a, cardJson);
 
-      // Everything Kelivo injected after the history is kept verbatim and lands
-      // where the card's `worldInfoBefore` slot sits, so memory / search /
-      // workspace / skills keep reaching the model.
+      // --- Everything Kelivo injected after the history ---------------------
+      //
+      // No role filter: memory can be injected as `user` on some setups, and
+      // filtering by `system` used to drop those blocks silently.
       final injected = <String>[];
       for (var i = history.length; i < apiMessages.length; i++) {
-        final message = apiMessages[i];
-        if ((message['role'] ?? '').toString() != 'system') continue;
-        final content = (message['content'] ?? '').toString();
+        final content = (apiMessages[i]['content'] ?? '').toString();
         if (content.trim().isEmpty) continue;
         injected.add(content);
       }
+      final injectedBlock = injected.join('\n\n');
 
+      // --- History, minus synthetic system turns ---------------------------
       final stHistory = <StHistoryMessage>[];
       final total = history.length;
       for (var i = 0; i < total; i++) {
         final message = history[i];
+        final role = (message['role'] ?? 'user').toString();
+        if (role == 'system' || role == 'tool') continue;
         stHistory.add(
           StHistoryMessage(
-            role: (message['role'] ?? 'user').toString(),
+            role: role,
             content: (message['content'] ?? '').toString(),
-            isSystem: (message['role'] ?? '').toString() == 'system',
+            isSystem: false,
             depth: total - 1 - i,
           ),
         );
@@ -88,7 +115,10 @@ class StPromptAssemblyService {
           userName: _stringOf(cardJson['userName']) ?? 'User',
           persona: _stringOf(cardJson['persona']) ?? '',
           history: stHistory,
-          worldInfoBefore: injected.join('\n\n'),
+          // World-info slots stay for real lorebooks; Kelivo's injections ride
+          // the "after" slot and are verified below.
+          worldInfoBefore: '',
+          worldInfoAfter: injectedBlock,
           model: modelId,
           templateVariables: _mapOf(cardJson['variables']),
           templateGlobalVariables: _mapOf(cardJson['globalVariables']),
@@ -107,19 +137,45 @@ class StPromptAssemblyService {
         return;
       }
 
-      // The card's order decides where history goes; anything the pipeline could
-      // not place (tool turns, carried messages) is appended so nothing is lost.
       final built = <Map<String, dynamic>>[
         for (final message in assembly.messages)
           <String, dynamic>{'role': message.role, 'content': message.content},
       ];
 
-      final placedHistory = assembly.messages
-          .where((m) => m.role == 'user' || m.role == 'assistant')
-          .length;
-      if (placedHistory < history.length) {
-        final tail = history.sublist(placedHistory);
-        built.addAll(tail.map((m) => Map<String, dynamic>.from(m)));
+      // --- Verify the injected block survived ------------------------------
+      if (injectedBlock.isNotEmpty && !_containsBlock(built, injectedBlock)) {
+        final insertAt = built.indexWhere((m) => m['role'] == 'system');
+        built.insert(
+          insertAt < 0 ? 0 : insertAt + 1,
+          <String, dynamic>{'role': 'system', 'content': injectedBlock},
+        );
+        debugPrint(
+          'StPromptAssemblyService: prompt_order had no worldInfoAfter slot, '
+          're-inserted ${injected.length} injected block(s) after the system prompt',
+        );
+      }
+
+      // --- History fallback ------------------------------------------------
+      //
+      // Only when the pipeline placed no conversation turns at all. Counting
+      // `user`/`assistant` messages was wrong: dialogue examples are also
+      // user/assistant, and the count silently cancelled the context limit.
+      final hasConversation = built.any(
+        (m) => m['role'] == 'user' || m['role'] == 'assistant',
+      );
+      if (!hasConversation && history.isNotEmpty) {
+        built.addAll(
+          history
+              .where((m) {
+                final role = (m['role'] ?? '').toString();
+                return role == 'user' || role == 'assistant';
+              })
+              .map((m) => Map<String, dynamic>.from(m)),
+        );
+        debugPrint(
+          'StPromptAssemblyService: prompt_order has no chatHistory slot, '
+          'appended ${history.length} conversation turn(s)',
+        );
       }
 
       if (assembly.warnings.isNotEmpty) {
@@ -137,6 +193,42 @@ class StPromptAssemblyService {
       debugPrintStack(stackTrace: stack);
     }
   }
+
+  /// True when the history carries tool calls or tool results.
+  static bool _hasToolTurns(List<Map<String, dynamic>> history) {
+    for (final message in history) {
+      final role = (message['role'] ?? '').toString();
+      if (role == 'tool') return true;
+      if (message['tool_calls'] != null) return true;
+      if (message['tool_call_id'] != null) return true;
+    }
+    return false;
+  }
+
+  /// Whether [block] (or its head) already appears in [built].
+  static bool _containsBlock(List<Map<String, dynamic>> built, String block) {
+    final probe = block.length <= 40 ? block : block.substring(0, 40);
+    if (probe.trim().isEmpty) return true;
+    for (final message in built) {
+      if ((message['content'] ?? '').toString().contains(probe)) return true;
+    }
+    return false;
+  }
+
+  /// Parses the card, reusing the previous parse when the payload is unchanged.
+  static CharaCard _parseCard(Map<String, Object?> cardJson) {
+    final inner = cardJson['card'] is Map ? _asMap(cardJson['card']) : cardJson;
+    final key = '${identityHashCode(inner)}:${inner.length}:${_cardName(inner)}';
+    final cached = _cachedCard;
+    if (cached != null && _cachedCardKey == key) return cached;
+    final parsed = CharaCard.fromJson(Map<String, dynamic>.from(inner));
+    _cachedCardKey = key;
+    _cachedCard = parsed;
+    return parsed;
+  }
+
+  static String _cardName(Map<String, Object?> card) =>
+      (card['name'] ?? card['data'] ?? '').toString();
 
   /// Builds the preset: the imported one when the card carries it, otherwise a
   /// default order that mirrors SillyTavern's stock layout so an import still
@@ -173,6 +265,9 @@ class StPromptAssemblyService {
         StPromptEntry(identifier: 'scenario', marker: true),
         StPromptEntry(identifier: 'dialogueExamples', marker: true),
         StPromptEntry(identifier: 'chatHistory', marker: true),
+        // Present so Kelivo's memory / search / skills blocks have a home even
+        // when the card itself carries no lorebook.
+        StPromptEntry(identifier: 'worldInfoAfter', marker: true),
         StPromptEntry(identifier: 'jailbreak', marker: true),
       ],
       promptOrder: const <int, List<StPromptOrderItem>>{
@@ -184,6 +279,7 @@ class StPromptAssemblyService {
           StPromptOrderItem(identifier: 'scenario'),
           StPromptOrderItem(identifier: 'dialogueExamples'),
           StPromptOrderItem(identifier: 'chatHistory'),
+          StPromptOrderItem(identifier: 'worldInfoAfter'),
           StPromptOrderItem(identifier: 'jailbreak'),
         ],
       },
