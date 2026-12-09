@@ -576,6 +576,33 @@ class StToKelivoMapper {
       card_book.CharacterBookPosition.afterScenario => 'AFTER_SYSTEM_PROMPT',
       card_book.CharacterBookPosition.afterChar => 'AFTER_SYSTEM_PROMPT',
     };
+    // CCv2 keeps the SillyTavern-only knobs inside `extensions`; read them so a
+    // card's embedded lorebook behaves like the standalone file it came from.
+    final ext = entry.extensions;
+    int extInt(String key, int fallback) {
+      final value = ext[key];
+      if (value is int) return value;
+      if (value is num) return value.toInt();
+      if (value is String) return int.tryParse(value) ?? fallback;
+      return fallback;
+    }
+
+    bool extBool(String key, bool fallback) {
+      final value = ext[key];
+      if (value is bool) return value;
+      if (value is num) return value != 0;
+      if (value is String) return value.toLowerCase() == 'true';
+      return fallback;
+    }
+
+    final selectiveLogic = switch (extInt('selectiveLogic', 0)) {
+      1 => 1,
+      2 => 2,
+      3 => 3,
+      _ => 0,
+    };
+    final roleValue = extInt('role', 0);
+
     return StMappingResult<KelivoWorldBookEntry>(
       value: KelivoWorldBookEntry(
         id: 'card_entry_$index',
@@ -584,9 +611,22 @@ class StToKelivoMapper {
         priority: -entry.insertionOrder,
         position: position,
         content: entry.content,
+        injectDepth: extInt('depth', 4),
+        role: roleValue == 2 ? 'ASSISTANT' : 'USER',
         keywords: entry.keys,
         constantActive: entry.constant,
         caseSensitive: entry.caseSensitive,
+        sticky: extInt('sticky', 0),
+        cooldown: extInt('cooldown', 0),
+        delay: extInt('delay', 0),
+        secondaryKeywords: entry.secondaryKeys,
+        selectiveLogic: selectiveLogic,
+        useProbability: extBool('useProbability', true),
+        probability: extInt('probability', 100).clamp(0, 100),
+        group: (ext['group'] ?? '').toString(),
+        groupWeight: extInt('group_weight', 100).clamp(0, 10000),
+        groupOverride: extBool('group_override', false),
+        matchWholeWords: extBool('match_whole_words', false),
       ),
       notes: notes,
     );
