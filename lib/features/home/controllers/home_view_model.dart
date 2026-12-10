@@ -708,16 +708,26 @@ class HomeViewModel extends ChangeNotifier {
       final groupSettings = ConversationPromptSettings.fromExtras(
         conversation.extras ?? const <String, dynamic>{},
       );
-      final roster = groupSettings.groupAssistantIds;
+      final roster = groupSettings.speakingGroupIds;
       if (roster.length > 1) {
         final turn =
             (conversation.extras ?? const <String, dynamic>{})[ConversationPromptSettings
                     .groupTurnKey]
                 as int? ??
             0;
+        String nextId;
+        if (groupSettings.groupIsRandom) {
+          // Random order still never repeats the previous speaker twice in a row.
+          final previous = sourceAssistant?.id;
+          final pool = roster.where((id) => id != previous).toList();
+          final candidates = pool.isEmpty ? roster : pool;
+          nextId = candidates[turn % candidates.length];
+        } else {
+          nextId = roster[turn % roster.length];
+        }
         final picked = _contextProvider
             .read<AssistantProvider>()
-            .getById(roster[turn % roster.length]);
+            .getById(nextId);
         if (picked != null) sourceAssistant = picked;
       }
     } catch (_) {}
