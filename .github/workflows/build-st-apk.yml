@@ -13,6 +13,9 @@ name: Release APK
 env:
   FLUTTER_VERSION: "3.47.6"
 
+permissions:
+  contents: write
+
 on:
   push:
     tags:
@@ -132,6 +135,13 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          # A keystore committed to the repo wins: it is what makes upgrades
+          # install over the previous build instead of demanding an uninstall.
+          if [ -f android/app/key.jks ] && [ -f android/key.properties ]; then
+            echo "mode=persistent" >> "$GITHUB_OUTPUT"
+            echo "✅ 使用仓库内的固定签名密钥（升级可覆盖安装）"
+            exit 0
+          fi
           if [ -n "$SIGN_KEYSTORE_BASE64" ]; then
             echo "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
             {
@@ -159,8 +169,26 @@ jobs:
               echo "keyPassword=$PASSPHRASE"
             } > android/key.properties
             echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
-            echo "::warning::没有配置 SIGN_KEYSTORE_BASE64，使用一次性签名密钥。跨版本覆盖安装会失败。"
+            echo "::warning::没有固定签名密钥，本次使用临时密钥。下载 signing-key artifact 后提交到 android/app/key.jks 即可永久固定。"
+            mkdir -p signing-key
+            cp android/app/key.jks signing-key/key.jks
+            cp android/key.properties signing-key/key.properties
+            # Persist it so the next build signs with the same key. Best effort:
+            # a failure here only means the artifact route is still needed.
+            git config user.name "github-actions[bot]" || true
+            git config user.email "github-actions[bot]@users.noreply.github.com" || true
+            git add -f android/app/key.jks android/key.properties || true
+            git commit -m "chore(ci): 固定签名密钥，后续版本可覆盖安装" || true
+            git push origin HEAD:refs/heads/fix/prompt-order ||               echo "::warning::自动提交签名密钥失败，请手动下载 signing-key artifact 并提交到 android/app/key.jks"
           fi
+
+      - name: Upload signing key (first run only)
+        if: ${{ steps.signing.outputs.mode == 'ephemeral' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signing-key
+          path: signing-key/
+          retention-days: 7
 
       - name: Build split APKs
         run: flutter build apk --release --split-per-abi
