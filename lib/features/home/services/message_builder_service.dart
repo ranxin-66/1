@@ -1,4 +1,5 @@
 import '../../../core/models/carried_original.dart';
+import '../../../core/providers/assistant_provider.dart';
 import '../../../core/models/native_compaction.dart';
 import '../../../core/services/api/request_image_context.dart';
 import '../../../l10n/app_localizations.dart';
