@@ -330,6 +330,98 @@ class StImportCommitter {
     );
   }
 
+  /// Applies a standalone SillyTavern preset to an assistant that already
+  /// carries an imported card. Presets live inside `Assistant.stCard`, so there
+  /// is no separate preset store to write to; this is the direct equivalent of
+  /// picking a preset in SillyTavern and turning its prompt order on.
+  static Future<StImportOutcome> applyPresetToAssistant({
+    required AssistantProvider assistantProvider,
+    required String assistantId,
+    required StPreset preset,
+  }) async {
+    final assistant = assistantProvider.getById(assistantId);
+    if (assistant == null) {
+      return const StImportOutcome(errors: <String>['找不到目标助手']);
+    }
+    final card = assistant.stCard;
+    if (card == null) {
+      return const StImportOutcome(
+        errors: <String>['该助手还没有导入角色卡，预设无处挂载。先导入一张卡再来。'],
+      );
+    }
+    final next = Map<String, dynamic>.from(card);
+    next[StPromptAssemblyService.presetKey] = preset.toJson();
+    await assistantProvider.updateAssistant(
+      assistant.copyWith(stCard: next, stPromptOrderEnabled: true),
+    );
+    return StImportOutcome(
+      notes: <StMappingNote>[
+        StMappingNote(
+          field: 'preset',
+          message: '预设「${preset.name}」已应用到 ${assistant.name}，并开启卡片提示词顺序',
+        ),
+      ],
+    );
+  }
+
+  /// Appends standalone regex scripts (the Regex extension's export) to an
+  /// assistant, keeping its existing rules.
+  static Future<StImportOutcome> appendRegexToAssistant({
+    required AssistantProvider assistantProvider,
+    required String assistantId,
+    required List<StRegexScript> scripts,
+  }) async {
+    if (scripts.isEmpty) {
+      return const StImportOutcome(errors: <String>['文件里没有正则脚本']);
+    }
+    final assistant = assistantProvider.getById(assistantId);
+    if (assistant == null) {
+      return const StImportOutcome(errors: <String>['找不到目标助手']);
+    }
+    const mapper = StToKelivoMapper();
+    final merged = <AssistantRegex>[...assistant.regexRules];
+    final existingNames = merged.map((r) => r.name).toSet();
+    for (final script in scripts) {
+      if (merged.length >= 200) break;
+      final mapped = mapper.regexFromSt(script, id: script.id);
+      // Importing the same bundle twice should not create duplicates.
+      if (existingNames.contains(mapped.value.name)) continue;
+      existingNames.add(mapped.value.name);
+      merged.add(
+        AssistantRegex(
+          id: '${assistantId}_' +
+              (mapped.value.id.isEmpty
+                  ? 'r${merged.length}'
+                  : mapped.value.id),
+          name: mapped.value.name,
+          pattern: mapped.value.pattern,
+          replacement: mapped.value.replacement,
+          scopes: mapped.value.scopes
+              .map(
+                (scope) => scope == KelivoRegexScope.assistant
+                    ? AssistantRegexScope.assistant
+                    : AssistantRegexScope.user,
+              )
+              .toList(growable: false),
+          visualOnly: mapped.value.visualOnly,
+          replaceOnly: mapped.value.replaceOnly,
+          enabled: mapped.value.enabled,
+        ),
+      );
+    }
+    await assistantProvider.updateAssistant(
+      assistant.copyWith(regexRules: merged),
+    );
+    return StImportOutcome(
+      notes: <StMappingNote>[
+        StMappingNote(
+          field: 'regex',
+          message: '${merged.length - assistant.regexRules.length} 条正则已追加到 ${assistant.name}',
+        ),
+      ],
+    );
+  }
+
   static Future<String> _addWorldBook(
     WorldBookProvider provider,
     KelivoWorldBookDraft draft, {
@@ -359,14 +451,6 @@ class StImportCommitter {
             sticky: entry.sticky,
             cooldown: entry.cooldown,
             delay: entry.delay,
-            secondaryKeywords: entry.secondaryKeywords,
-            selectiveLogic: entry.selectiveLogic,
-            useProbability: entry.useProbability,
-            probability: entry.probability,
-            group: entry.group,
-            groupWeight: entry.groupWeight,
-            groupOverride: entry.groupOverride,
-            matchWholeWords: entry.matchWholeWords,
           ),
       ],
     );
