@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../sillytavern/pages/st_library_pages.dart';
 import 'personas_page.dart';
+import 'st_character_library_page.dart';
 import '../../../l10n/app_localizations.dart';
 
 import 'package:provider/provider.dart';
@@ -238,6 +239,19 @@ class SettingsPage extends StatelessWidget {
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const ProvidersPage()),
+                  );
+                },
+              ),
+              _iosDivider(context),
+              _iosNavRow(
+                context,
+                icon: Icons.grid_view_outlined,
+                label: '角色卡',
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const StCharacterLibraryPage(),
+                    ),
                   );
                 },
               ),
