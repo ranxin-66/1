@@ -139,6 +139,7 @@ class MessageListView extends StatefulWidget {
     this.removingSlotIds = const <String>{},
     this.onVersionChange,
     this.onRegenerateMessage,
+    this.onContinueMessage,
     this.onRetryWithoutImages,
     this.onSetContextStart,
     this.onResendMessage,
@@ -246,6 +247,9 @@ class MessageListView extends StatefulWidget {
   // Callbacks
   final OnVersionChange? onVersionChange;
   final OnRegenerateMessage? onRegenerateMessage;
+
+  /// Seeds a continuation prompt for an assistant reply.
+  final OnRegenerateMessage? onContinueMessage;
   final OnRegenerateMessage? onRetryWithoutImages;
   final ValueChanged<ChatMessage>? onSetContextStart;
   final OnResendMessage? onResendMessage;
@@ -2755,6 +2759,8 @@ class _MessageListViewState extends State<MessageListView> {
           if (start != null) widget.onUndoContextOperation?.call(start);
         } else if (action?.deleteScope case final scope?) {
           await widget.onDeleteMessage?.call(message, scope);
+        } else if (action == MessageMoreAction.continueGeneration) {
+          widget.onContinueMessage?.call(message);
         } else if (action == MessageMoreAction.edit) {
           widget.onEditMessage?.call(message);
         } else if (action == MessageMoreAction.fork) {
