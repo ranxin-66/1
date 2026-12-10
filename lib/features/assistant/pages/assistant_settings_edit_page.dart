@@ -70,6 +70,7 @@ import '../utils/system_prompt_file.dart';
 import '../widgets/system_prompt_editor.dart';
 import '../../../core/services/chat/text_file_decoder.dart';
 import 'assistant_regex_tab.dart';
+import 'assistant_expression_tab.dart';
 import 'assistant_settings_edit_skills_tab.dart';
 import '../widgets/assistant_default_workspace_row.dart';
 import 'health_data_settings_page.dart';
@@ -163,6 +164,12 @@ List<_AssistantEditTabSpec> _assistantEditTabSpecs(
       label: l10n.assistantEditPageRegexTab,
       icon: Lucide.CaseSensitive,
       child: AssistantRegexTab(assistantId: assistantId),
+    ),
+    _AssistantEditTabSpec(
+      id: assistantEditTabExpressions,
+      label: '表情立绘',
+      icon: Icons.face_retouching_natural_outlined,
+      child: AssistantExpressionTab(assistantId: assistantId),
     ),
   ];
 }
