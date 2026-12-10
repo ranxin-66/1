@@ -59,6 +59,10 @@ class StPromptAssemblyService {
     required List<Map<String, dynamic>> history,
     required String modelId,
     DateTime? promptTime,
+    /// Selected persona's name; falls back to the card's own `userName`.
+    String? personaName,
+    /// Selected persona's description; falls back to the card's `persona`.
+    String? personaDescription,
   }) {
     final a = assistant;
     if (a == null) return;
@@ -112,8 +116,14 @@ class StPromptAssemblyService {
       final assembly = pipeline.build(
         StPromptInputs(
           card: card,
-          userName: _stringOf(cardJson['userName']) ?? 'User',
-          persona: _stringOf(cardJson['persona']) ?? '',
+          userName:
+              _stringOf(personaName) ??
+              _stringOf(cardJson['userName']) ??
+              'User',
+          persona:
+              _stringOf(personaDescription) ??
+              _stringOf(cardJson['persona']) ??
+              '',
           history: stHistory,
           // World-info slots stay for real lorebooks; Kelivo's injections ride
           // the "after" slot and are verified below.
