@@ -1371,6 +1371,7 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
           final options = <WorldBookInjectionRole>[
             WorldBookInjectionRole.user,
             WorldBookInjectionRole.assistant,
+            WorldBookInjectionRole.system,
           ];
 
           return SafeArea(
