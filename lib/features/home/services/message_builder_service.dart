@@ -2266,7 +2266,7 @@ class MessageBuilderService {
     try {
       final ip = contextProvider.read<InstructionInjectionProvider>();
       await ip.initialize();
-      final prompt = ip.promptFor(
+      final entries = ip.entriesFor(
         assistantId,
         instructionIds: conversationScoped
             ? ConversationPromptSettings.fromExtras(
@@ -2274,12 +2274,49 @@ class MessageBuilderService {
               ).instructionIds
             : null,
       );
-      if (prompt.isNotEmpty) {
+
+      // Split by placement: notes with a depth land in the chat stream, the
+      // rest keep the original behaviour of extending the system prompt.
+      final inSystem = <String>[];
+      final atDepth =
+          <({int depth, String role, String content})>[];
+      for (final entry in entries) {
+        final text = entry.prompt.trim();
+        if (text.isEmpty) continue;
+        if (!entry.isAtDepth) {
+          inSystem.add(text);
+        } else {
+          atDepth.add((
+            depth: entry.depth.clamp(1, 200),
+            role: switch (entry.role) {
+              'user' => 'user',
+              'assistant' => 'assistant',
+              _ => 'system',
+            },
+            content: text,
+          ));
+        }
+      }
+
+      if (inSystem.isNotEmpty) {
         _appendToSystemMessage(
           apiMessages,
-          prompt,
+          inSystem.join('\n\n'),
           source: ContextSource.instructionInjection,
         );
+      }
+
+      // Deeper notes first, so earlier insertions do not shift later indexes.
+      atDepth.sort((a, b) => b.depth.compareTo(a.depth));
+      for (final note in atDepth) {
+        final index = (apiMessages.length - note.depth).clamp(
+          0,
+          apiMessages.length,
+        );
+        apiMessages.insert(index, <String, dynamic>{
+          'role': note.role,
+          'content': note.content,
+        });
       }
     } catch (_) {}
   }
