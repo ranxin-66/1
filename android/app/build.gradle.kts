@@ -18,7 +18,9 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.psyche.kelivo"
+        // Distinct id so the SillyTavern build can be installed next to the
+        // upstream Kelivo instead of replacing it.
+        applicationId = "com.psyche.kelivo.st"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
