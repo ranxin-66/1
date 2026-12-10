@@ -1838,6 +1838,8 @@ class _HomePageState extends State<HomePage>
       onVersionChange: (groupId, version) async {
         await _controller.setSelectedVersion(groupId, version);
       },
+      onContinueMessage: (message) =>
+          _controller.startContinueGeneration(message),
       onRegenerateMessage: (message) =>
           _controller.regenerateAtMessage(message),
       onRetryWithoutImages: (message) =>
