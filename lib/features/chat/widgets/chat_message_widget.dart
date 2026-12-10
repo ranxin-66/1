@@ -2241,7 +2241,9 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
               child: uiContent.wrap(
                 _buildUserTextContent(
                   context,
-                  visualText,
+                  // Same display-time expansion as assistant replies: SillyTavern
+                  // renders macros and EJS in the user's own bubbles too.
+                  _stRenderedText(context, visualText),
                   mappedUser.sourceMap!,
                   userMessageSettings.enableMarkdown,
                   widget.collapseLongUserText
