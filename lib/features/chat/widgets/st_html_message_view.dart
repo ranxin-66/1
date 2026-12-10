@@ -155,7 +155,7 @@ class _Selector {
 /// A parsed `<style>` block. Only the parts a character card uses are honoured;
 /// anything unrecognised is ignored rather than guessed at.
 class _StyleSheet {
-  _StyleSheet(this.rules);
+  const _StyleSheet(this.rules);
 
   final List<_CssRule> rules;
 
@@ -298,7 +298,7 @@ const Map<String, Color> _kNamedColors = <String, Color>{
   'transparent': Color(0x00000000),
 };
 
-Color? _colorOrNull(String? raw, Color? fallback) {
+Color? _colorOrNull(String? raw, [Color? fallback]) {
   if (raw == null) return null;
   var value = raw.trim().toLowerCase();
   if (value.isEmpty) return null;
@@ -999,6 +999,18 @@ class _Builder {
       case 'sup':
         style = style.copyWith(fontSize: (style.fontSize ?? baseFontSize) * 0.75);
         break;
+      case 'font':
+        final legacyColor = _colorOrNull(element.attributes['color'], null);
+        if (legacyColor != null) style = style.copyWith(color: legacyColor);
+        final legacySize = _sizeOrNull(element.attributes['size']);
+        if (legacySize != null) {
+          // HTML4 font sizes run 1..7 around the base size.
+          final scale = 0.6 + legacySize.clamp(1, 7) * 0.2;
+          style = style.copyWith(
+            fontSize: (style.fontSize ?? baseFontSize) * scale,
+          );
+        }
+        break;
       default:
         break;
     }
@@ -1076,6 +1088,11 @@ class _Builder {
 
   // -- block ----------------------------------------------------------------
 
+  static String? _blockAlignAttribute(dom.Element element) {
+    final value = element.attributes['align'];
+    return value == null || value.trim().isEmpty ? null : value;
+  }
+
   Widget? _buildBlock(dom.Element element, _Ctx ctx) {
     final tag = (element.localName ?? '').toLowerCase();
     final declarations = <String, String>{
@@ -1098,7 +1115,10 @@ class _Builder {
     final style = _textStyleFor(element, ctx.style, tag);
     var childCtx = _Ctx(
       style: style,
-      align: _textAlignOrNull(declarations['text-align']) ?? ctx.align,
+      align: _textAlignOrNull(
+            declarations['text-align'] ?? _blockAlignAttribute(element),
+          ) ??
+          ctx.align,
       baseFontSize: style.fontSize ?? baseFontSize,
     );
 
