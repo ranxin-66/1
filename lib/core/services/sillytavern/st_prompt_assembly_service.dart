@@ -63,6 +63,8 @@ class StPromptAssemblyService {
     String? personaName,
     /// Selected persona's description; falls back to the card's `persona`.
     String? personaDescription,
+    /// Global preset from the shared pool, used when the card has none.
+    StPreset? globalPreset,
   }) {
     final a = assistant;
     if (a == null) return;
@@ -81,7 +83,7 @@ class StPromptAssemblyService {
       }
 
       final card = _parseCard(cardJson);
-      final preset = _presetFor(a, cardJson);
+      final preset = _presetFor(a, cardJson, globalPreset: globalPreset);
 
       // --- Everything Kelivo injected after the history ---------------------
       //
@@ -245,12 +247,15 @@ class StPromptAssemblyService {
   /// behaves like a card rather than like a raw chat.
   static StPreset _presetFor(
     Assistant assistant,
-    Map<String, Object?> cardJson,
-  ) {
+    Map<String, Object?> cardJson, {
+    StPreset? globalPreset,
+  }) {
     final rawPreset = cardJson[presetKey];
     if (rawPreset is Map) {
       return StPreset.fromJson(_asMap(rawPreset), name: assistant.name);
     }
+    // No preset inside the card: use the one selected in the global library.
+    if (globalPreset != null) return globalPreset;
     final maxTokens = assistant.maxTokens ?? 300;
     final maxContext = assistant.contextMessageSize > 0
         ? assistant.contextMessageSize
