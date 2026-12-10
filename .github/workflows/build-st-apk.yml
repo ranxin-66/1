@@ -269,20 +269,21 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease }}
           generate_release_notes: true
           append_body: true
+          # Only the ARM64 build ships: it covers every phone released in the
+          # last several years, and dropping the other two cuts the download
+          # from ~141 MB to ~47 MB. They are still built and kept as workflow
+          # artifacts for anyone who needs them.
           files: |
-            dist/KelivoST_android_*.apk
+            dist/KelivoST_android_*_arm64-v8a.apk
             dist/SHA256SUMS.txt
           body: |
 
             ## 安装
 
-            按手机的 CPU 选一个，绝大多数机型是 `arm64-v8a`：
+            下载 `KelivoST_android_*_arm64-v8a.apk` 即可，覆盖近几年的所有安卓手机。
 
-            | 文件 | 适用 |
-            | --- | --- |
-            | `KelivoST_android_*_arm64-v8a.apk` | 主流安卓手机（ARM64） |
-            | `KelivoST_android_*_armeabi-v7a.apk` | 老旧 32 位设备 |
-            | `KelivoST_android_*_x86_64.apk` | 模拟器 / x86 平板 |
+            需要 32 位（`armeabi-v7a`）或模拟器（`x86_64`）版本的，去本次构建的
+            Actions 页面下载 `kelivo-st-apk` artifact，里面三个 ABI 都在。
 
             校验：`sha256sum -c SHA256SUMS.txt`
 
