@@ -7,6 +7,7 @@ const String assistantEditTabSkills = 'skills';
 const String assistantEditTabQuickPhrase = 'quickPhrase';
 const String assistantEditTabCustom = 'custom';
 const String assistantEditTabRegex = 'regex';
+const String assistantEditTabExpressions = 'expressions';
 
 const List<String> defaultAssistantEditTabIds = [
   assistantEditTabBasic,
@@ -18,6 +19,7 @@ const List<String> defaultAssistantEditTabIds = [
   assistantEditTabQuickPhrase,
   assistantEditTabCustom,
   assistantEditTabRegex,
+  assistantEditTabExpressions,
 ];
 
 List<String> orderAssistantEditTabIds({
