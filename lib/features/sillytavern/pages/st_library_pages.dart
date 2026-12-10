@@ -1,9 +1,12 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/models/assistant.dart';
 import '../../../core/models/assistant_regex.dart';
 import '../../../core/providers/assistant_provider.dart';
+import '../../../core/services/sillytavern/st_import_committer.dart';
+import '../../../core/services/sillytavern/st_import_service.dart';
 import '../../../core/services/sillytavern/st_prompt_assembly_service.dart';
 import '../../../icons/lucide_adapter.dart';
 
@@ -26,14 +29,24 @@ class StPresetsPage extends StatelessWidget {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: const Text('预设'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '导入预设 JSON',
+            icon: const Icon(Lucide.FileDown),
+            onPressed: () => _pickStFiles(context, wantPreset: true),
+          ),
+        ],
       ),
       body: withPreset.isEmpty
           ? _EmptyHint(
               icon: Lucide.FileText,
               title: '还没有导入预设',
               body:
-                  '在「助手设置」里导入 SillyTavern 角色卡时，如果同一批文件里有预设，'
-                  '会自动挂到那张卡上。导入后在这里可以看到并开关它的提示词顺序。',
+                  '点右上角导入酒馆的预设 JSON（openai preset / 预设导出），'
+                  '会挂到当前助手并开启它的提示词顺序。\n'
+                  '导入角色卡时，同一批文件里的预设也会自动挂上去。',
+              actionLabel: '导入预设',
+              onAction: () => _pickStFiles(context, wantPreset: true),
             )
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
@@ -173,14 +186,23 @@ class StRegexLibraryPage extends StatelessWidget {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: const Text('正则'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '导入正则 JSON',
+            icon: const Icon(Lucide.FileDown),
+            onPressed: () => _pickStFiles(context, wantPreset: false),
+          ),
+        ],
       ),
       body: assistants.isEmpty
-          ? const _EmptyHint(
+          ? _EmptyHint(
               icon: Lucide.Code,
               title: '还没有正则规则',
               body:
-                  '导入 SillyTavern 角色卡时，同一批文件里的正则脚本会挂到那张卡上。'
-                  '也可以在助手的「正则」标签页里手工添加。',
+                  '点右上角导入酒馆正则扩展的导出 JSON，会追加到当前助手。\n'
+                  '导入角色卡时，同一批文件里的正则也会自动挂上去。',
+              actionLabel: '导入正则',
+              onAction: () => _pickStFiles(context, wantPreset: false),
             )
           : ListView(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
@@ -299,11 +321,15 @@ class _EmptyHint extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.body,
+    this.actionLabel,
+    this.onAction,
   });
 
   final IconData icon;
   final String title;
   final String body;
+  final String? actionLabel;
+  final Future<void> Function()? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -331,9 +357,100 @@ class _EmptyHint extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(color: secondary, fontSize: 12, height: 1.5),
             ),
+            if (actionLabel != null && onAction != null) ...<Widget>[
+              const SizedBox(height: 18),
+              FilledButton.tonal(
+                onPressed: () => onAction!(),
+                child: Text(actionLabel!),
+              ),
+            ],
           ],
         ),
       ),
     );
+  }
+}
+
+/// Picks one or more SillyTavern JSON files and applies them to the current
+/// assistant. Presets land in `Assistant.stCard`, regex bundles are appended to
+/// its rule list — matching where the card-import path already puts them.
+Future<void> _pickStFiles(
+  BuildContext context, {
+  required bool wantPreset,
+}) async {
+  final provider = context.read<AssistantProvider>();
+  final assistant = provider.currentAssistant;
+  final messenger = ScaffoldMessenger.of(context);
+
+  void toast(String message) {
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  if (assistant == null) {
+    toast('先选择一个助手再导入');
+    return;
+  }
+
+  final result = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: const <String>['json'],
+    allowMultiple: true,
+    withData: true,
+  );
+  if (result == null || result.files.isEmpty) return;
+
+  const service = StImportService();
+  var applied = 0;
+  final problems = <String>[];
+
+  for (final file in result.files) {
+    final bytes = file.bytes;
+    if (bytes == null) {
+      problems.add('${file.name}：读不到内容');
+      continue;
+    }
+    final plan = service.plan(bytes, fileName: file.name);
+    if (!plan.ok) {
+      problems.add('${file.name}：${plan.error}');
+      continue;
+    }
+    if (wantPreset) {
+      if (plan.kind != StArtifactKind.preset || plan.preset == null) {
+        problems.add('${file.name}：不是预设文件');
+        continue;
+      }
+      final outcome = await StImportCommitter.applyPresetToAssistant(
+        assistantProvider: provider,
+        assistantId: assistant.id,
+        preset: plan.preset!,
+      );
+      if (outcome.errors.isEmpty) {
+        applied++;
+      } else {
+        problems.addAll(outcome.errors);
+      }
+    } else {
+      if (plan.kind != StArtifactKind.regexScripts) {
+        problems.add('${file.name}：不是正则脚本文件');
+        continue;
+      }
+      final outcome = await StImportCommitter.appendRegexToAssistant(
+        assistantProvider: provider,
+        assistantId: assistant.id,
+        scripts: plan.regexScripts,
+      );
+      if (outcome.errors.isEmpty) {
+        applied++;
+      } else {
+        problems.addAll(outcome.errors);
+      }
+    }
+  }
+
+  if (applied > 0) {
+    toast('已导入 $applied 个文件到「${assistant.name}」');
+  }
+  if (problems.isNotEmpty) {
+    toast(problems.first);
   }
 }
