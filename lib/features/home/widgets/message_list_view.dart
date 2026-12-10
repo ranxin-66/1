@@ -139,7 +139,6 @@ class MessageListView extends StatefulWidget {
     this.removingSlotIds = const <String>{},
     this.onVersionChange,
     this.onRegenerateMessage,
-    this.onContinueMessage,
     this.onRetryWithoutImages,
     this.onSetContextStart,
     this.onResendMessage,
@@ -247,9 +246,6 @@ class MessageListView extends StatefulWidget {
   // Callbacks
   final OnVersionChange? onVersionChange;
   final OnRegenerateMessage? onRegenerateMessage;
-
-  /// Seeds a continuation prompt for an assistant reply.
-  final OnRegenerateMessage? onContinueMessage;
   final OnRegenerateMessage? onRetryWithoutImages;
   final ValueChanged<ChatMessage>? onSetContextStart;
   final OnResendMessage? onResendMessage;
@@ -2638,7 +2634,7 @@ class _MessageListViewState extends State<MessageListView> {
         widget.onToggleFavorite != null &&
         message.role == 'assistant' &&
         !message.isStreaming;
-    return ChatMessageWidget(
+    final messageWidget = ChatMessageWidget(
       timelineStorage: _timelineStorage.putIfAbsent(
         message.id,
         PageStorageBucket.new,
@@ -2759,8 +2755,6 @@ class _MessageListViewState extends State<MessageListView> {
           if (start != null) widget.onUndoContextOperation?.call(start);
         } else if (action?.deleteScope case final scope?) {
           await widget.onDeleteMessage?.call(message, scope);
-        } else if (action == MessageMoreAction.continueGeneration) {
-          widget.onContinueMessage?.call(message);
         } else if (action == MessageMoreAction.edit) {
           widget.onEditMessage?.call(message);
         } else if (action == MessageMoreAction.fork) {
@@ -2821,6 +2815,34 @@ class _MessageListViewState extends State<MessageListView> {
       onInlineImageAspect: (imageKey, aspectRatio) {
         _onInlineImageAspect(message.id, imageKey, aspectRatio);
       },
+    );
+    // Horizontal swipe flips between versions, the way SillyTavern does.
+    // Only the settled assistant reply owns that gesture: user bubbles keep
+    // their tap/long-press behaviour and streaming replies have nothing to
+    // switch to yet.
+    final canSwipe =
+        hasMultipleVersions &&
+        message.role == 'assistant' &&
+        !message.isStreaming &&
+        currentIdx >= 0;
+    if (!canSwipe) return messageWidget;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        final velocity = details.primaryVelocity ?? 0;
+        if (velocity < -180 && currentIdx < availableVersions.length - 1) {
+          widget.onVersionChange?.call(
+            gid,
+            availableVersions[currentIdx + 1],
+          );
+        } else if (velocity > 180 && currentIdx > 0) {
+          widget.onVersionChange?.call(
+            gid,
+            availableVersions[currentIdx - 1],
+          );
+        }
+      },
+      child: messageWidget,
     );
   }
 
