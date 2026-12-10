@@ -32,7 +32,7 @@ class StPresetsPage extends StatelessWidget {
         actions: <Widget>[
           IconButton(
             tooltip: '导入预设 JSON',
-            icon: const Icon(Lucide.FileDown),
+            icon: const Icon(Lucide.Download),
             onPressed: () => _pickStFiles(context, wantPreset: true),
           ),
         ],
@@ -189,7 +189,7 @@ class StRegexLibraryPage extends StatelessWidget {
         actions: <Widget>[
           IconButton(
             tooltip: '导入正则 JSON',
-            icon: const Icon(Lucide.FileDown),
+            icon: const Icon(Lucide.Download),
             onPressed: () => _pickStFiles(context, wantPreset: false),
           ),
         ],
