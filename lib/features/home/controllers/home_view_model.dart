@@ -1194,6 +1194,7 @@ class HomeViewModel extends ChangeNotifier {
   Future<Conversation?> createNewConversation({
     String? assistantId,
     bool fresh = false,
+    bool greetingSeededExternally = false,
   }) async {
     // Flush current conversation progress before creating new
     await _chatActions.flushConversationProgress(currentConversation);
@@ -1246,21 +1247,18 @@ class HomeViewModel extends ChangeNotifier {
 
     if (restoringEntry || fresh) return conversation;
 
-    // SillyTavern greeting: a fresh chat opens with the card's `first_mes`
-    // (or the first alternate greeting when the card has no opening line).
-    // Ordered before the assistant's preset messages so it reads as turn one.
-    try {
-      final greeting = _stGreeting(a);
-      if (greeting != null && currentConversation?.id == conversation.id) {
-        final seeded = await _chatService.addMessage(
-          conversationId: conversation.id,
-          role: 'assistant',
-          content: greeting,
-        );
-        await _chatController.appendPersistedTailMessages(<ChatMessage>[seeded]);
+    // SillyTavern greeting: a fresh chat opens with the card's `first_mes`.
+    // The caller picks which greeting when a card has several, so this default
+    // only runs when nobody has seeded one yet.
+    if (!greetingSeededExternally) {
+      try {
+        final greetings = stGreetingsFor(a);
+        if (greetings.isNotEmpty && currentConversation?.id == conversation.id) {
+          await seedStGreeting(conversation, greetings.first);
+        }
+      } catch (e) {
+        debugPrint('ST greeting injection failed: $e');
       }
-    } catch (e) {
-      debugPrint('ST greeting injection failed: $e');
     }
 
     // Inject assistant preset messages into new conversation (ordered)
@@ -1292,27 +1290,36 @@ class HomeViewModel extends ChangeNotifier {
     return conversation;
   }
 
-  /// Reads the opening line out of an assistant imported from a SillyTavern
-  /// card, preferring `first_mes` and falling back to the first alternate
-  /// greeting. Returns null when the assistant carries no card.
-  static String? _stGreeting(Assistant? assistant) {
+  /// All opening lines a SillyTavern card carries: `first_mes` first, then
+  /// `alternate_greetings`. Empty when the assistant has no card.
+  static List<String> stGreetingsFor(Assistant? assistant) {
     final payload = assistant?.stCard;
-    if (payload == null) return null;
+    if (payload == null) return const <String>[];
     try {
       final raw = payload['card'] is Map
           ? Map<String, Object?>.from(payload['card'] as Map)
           : payload;
       final card = stc.CharaCard.fromJson(Map<String, dynamic>.from(raw));
-      final greetings = card.allGreetings
+      return card.allGreetings
           .map((g) => g.trim())
           .where((g) => g.isNotEmpty)
           .toList(growable: false);
-      if (greetings.isEmpty) return null;
-      return greetings.first;
     } catch (e) {
       debugPrint('ST greeting parse failed: $e');
-      return null;
+      return const <String>[];
     }
+  }
+
+  /// Writes [text] into [conversation] as the opening assistant message.
+  Future<void> seedStGreeting(Conversation conversation, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final seeded = await _chatService.addMessage(
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: trimmed,
+    );
+    await _chatController.appendPersistedTailMessages(<ChatMessage>[seeded]);
   }
 
   Future<void> toggleTemporaryConversation() async {
