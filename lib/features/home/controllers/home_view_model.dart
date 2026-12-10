@@ -1290,6 +1290,15 @@ class HomeViewModel extends ChangeNotifier {
     return conversation;
   }
 
+  /// Removes SillyTavern's own control markers from card text.
+  ///
+  /// `<START>` separates example dialogue in a card; some cards also embed it in
+  /// `first_mes`. SillyTavern never shows it, but Kelivo rendered it as literal
+  /// text — the opening message read `<start> … </start>`.
+  static String stripStMarkers(String text) => text
+      .replaceAll(RegExp(r'<\s*/?\s*start\s*>', caseSensitive: false), '')
+      .trim();
+
   /// All opening lines a SillyTavern card carries: `first_mes` first, then
   /// `alternate_greetings`. Empty when the assistant has no card.
   static List<String> stGreetingsFor(Assistant? assistant) {
@@ -1312,7 +1321,7 @@ class HomeViewModel extends ChangeNotifier {
 
   /// Writes [text] into [conversation] as the opening assistant message.
   Future<void> seedStGreeting(Conversation conversation, String text) async {
-    final trimmed = text.trim();
+    final trimmed = stripStMarkers(text).trim();
     if (trimmed.isEmpty) return;
     final seeded = await _chatService.addMessage(
       conversationId: conversation.id,
