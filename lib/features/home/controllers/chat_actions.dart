@@ -1444,6 +1444,26 @@ class ChatActions {
             requiredAttachmentMessageId: userMessage.id,
           );
 
+      // Continuation: drop the synthetic user turn and end the request with the
+      // assistant text being extended, so the model keeps writing instead of
+      // replying to an empty prompt.
+      if (input.isContinuation) {
+        final messages = prepared.apiMessages;
+        while (messages.isNotEmpty) {
+          final role = (messages.last['role'] ?? '').toString();
+          final content = (messages.last['content'] ?? '').toString().trim();
+          if (role == 'user' || content.isEmpty) {
+            messages.removeLast();
+          } else {
+            break;
+          }
+        }
+        messages.add(<String, dynamic>{
+          'role': 'assistant',
+          'content': input.continuePrefill!.trim(),
+        });
+      }
+
       // Build user image paths
       final userImagePaths = messageGenerationService.buildUserImagePaths(
         input: input,
