@@ -16,6 +16,7 @@ import 'response_truncation_notice.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/material.dart';
+import '../../../core/services/sillytavern/st_expressions.dart';
 
 import '../../../core/utils/st_message_renderer.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -3092,6 +3093,43 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
 
   final Map<String, String> _stRenderCache = <String, String>{};
 
+  /// Portrait for the emotion the reply conveys, if this assistant has one.
+  ///
+  /// Display-only: a failed guess keeps whatever was shown before, and a missing
+  /// image simply renders nothing.
+  Widget? _expressionBadge(BuildContext context, String text) {
+    if (widget.message.role != 'assistant') return null;
+    final emotion = detectEmotion(text);
+    if (emotion == null) return null;
+    String? assistantId;
+    try {
+      assistantId = context.read<AssistantProvider>().currentAssistantId;
+    } catch (_) {
+      return null;
+    }
+    final path = StExpressionStore.instance.forAssistant(assistantId)[emotion.name];
+    if (path == null || path.isEmpty) return null;
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    return Positioned(
+      right: 0,
+      top: -8,
+      child: IgnorePointer(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.file(
+            file,
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+
+
   Widget _buildAssistantTextContent(
     BuildContext context,
     String visualContent,
@@ -3298,15 +3336,19 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     UiTextSlice? uiSource,
     SourceTextMap? sourceMap,
   }) {
+    final badge = _expressionBadge(context, visualContent);
     return _assistantBlockWidth(
       context,
-      child: _buildAssistantBubbleContainer(
-        context: context,
-        child: _buildAssistantTextContent(
-          context,
-          // SillyTavern renders macros / EJS at display time (酒馆助手 +
-          // 提示词模板). Stored text stays raw; only this view is expanded.
-          _stRenderedText(context, visualContent),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          _buildAssistantBubbleContainer(
+            context: context,
+            child: _buildAssistantTextContent(
+              context,
+              // SillyTavern renders macros / EJS at display time (酒馆助手 +
+              // 提示词模板). Stored text stays raw; only this view is expanded.
+              _stRenderedText(context, visualContent),
           enableAssistantMarkdown,
           citationIndexResolver,
           contentKey: contentKey,
@@ -3315,7 +3357,10 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
           detailsStateKey: detailsStateKey,
           uiSource: uiSource,
           sourceMap: sourceMap,
-        ),
+            ),
+          ),
+          if (badge != null) badge,
+        ],
       ),
     );
   }
