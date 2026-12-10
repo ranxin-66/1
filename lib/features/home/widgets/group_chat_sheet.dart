@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/models/conversation_prompt_settings.dart';
-import '../../core/providers/assistant_provider.dart';
-import '../../core/services/chat/chat_service.dart';
-import '../../icons/lucide_adapter.dart';
+import '../../../core/models/conversation_prompt_settings.dart';
+import '../../../core/providers/assistant_provider.dart';
+import '../../../core/services/chat/chat_service.dart';
+import '../../../icons/lucide_adapter.dart';
 
 /// Picks which assistants take part in this conversation's group chat.
 ///
