@@ -923,6 +923,11 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
   late final TextEditingController _priorityController;
   late final TextEditingController _scanDepthController;
   late final TextEditingController _injectDepthController;
+  late final TextEditingController _secondaryKeywordController;
+  late final TextEditingController _probabilityController;
+  late final TextEditingController _groupController;
+  bool _useProbability = false;
+  bool _matchWholeWords = false;
   int _sticky = 0;
   int _cooldown = 0;
   int _delay = 0;
@@ -959,6 +964,15 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
     _cooldown = entry?.cooldown ?? 0;
     _delay = entry?.delay ?? 0;
     _keywords = _cleanKeywords(entry?.keywords ?? const <String>[]);
+    _secondaryKeywordController = TextEditingController(
+      text: (entry?.secondaryKeywords ?? const <String>[]).join(', '),
+    );
+    _probabilityController = TextEditingController(
+      text: (entry?.probability ?? 100).toString(),
+    );
+    _groupController = TextEditingController(text: entry?.group ?? '');
+    _useProbability = entry?.useProbability ?? false;
+    _matchWholeWords = entry?.matchWholeWords ?? false;
     _position = entry?.position ?? WorldBookInjectionPosition.afterSystemPrompt;
     _role = entry?.role ?? WorldBookInjectionRole.user;
   }
@@ -967,6 +981,9 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
   void dispose() {
     _nameController.dispose();
     _keywordInputController.dispose();
+    _secondaryKeywordController.dispose();
+    _probabilityController.dispose();
+    _groupController.dispose();
     _contentController.dispose();
     _priorityController.dispose();
     _scanDepthController.dispose();
@@ -1567,6 +1584,42 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
                     const SizedBox(height: 12),
                     _IosSectionCard(
                       children: [
+                        switchRow(
+                          label: '启用触发概率',
+                          hint: '按百分比决定这条是否激活，关闭则每次必中',
+                          value: _useProbability,
+                          onChanged: (v) =>
+                              setState(() => _useProbability = v),
+                        ),
+                        if (_useProbability)
+                          IosFormTextField(
+                            label: '触发概率 %',
+                            controller: _probabilityController,
+                            keyboardType: TextInputType.number,
+                            fieldWidth: 64,
+                          ),
+                        IosFormTextField(
+                          label: '次级关键词（逗号分隔）',
+                          controller: _secondaryKeywordController,
+                          inlineLabel: false,
+                        ),
+                        IosFormTextField(
+                          label: '互斥分组',
+                          controller: _groupController,
+                          inlineLabel: false,
+                        ),
+                        switchRow(
+                          label: '整词匹配',
+                          hint: '关键词必须独立成词才算命中',
+                          value: _matchWholeWords,
+                          onChanged: (v) =>
+                              setState(() => _matchWholeWords = v),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _IosSectionCard(
+                      children: [
                         WorldBookTimedEffectsFields(
                           entry: base ?? const WorldBookEntry(id: ''),
                           onChanged: (sticky, cooldown, delay) {
@@ -1658,18 +1711,19 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
                         sticky: _sticky,
                         cooldown: _cooldown,
                         delay: _delay,
-                        // Preserve SillyTavern-only knobs the sheet does not
-                        // edit yet; rebuilding the entry used to reset them.
-                        secondaryKeywords:
-                            widget.entry?.secondaryKeywords ??
-                            const <String>[],
+                        secondaryKeywords: _splitKeywords(
+                          _secondaryKeywordController.text,
+                        ),
                         selectiveLogic: widget.entry?.selectiveLogic ?? 0,
-                        useProbability: widget.entry?.useProbability ?? false,
-                        probability: widget.entry?.probability ?? 100,
-                        group: widget.entry?.group ?? '',
+                        useProbability: _useProbability,
+                        probability:
+                            (int.tryParse(_probabilityController.text.trim()) ??
+                                    100)
+                                .clamp(0, 100),
+                        group: _groupController.text.trim(),
                         groupWeight: widget.entry?.groupWeight ?? 100,
                         groupOverride: widget.entry?.groupOverride ?? false,
-                        matchWholeWords: widget.entry?.matchWholeWords ?? false,
+                        matchWholeWords: _matchWholeWords,
                       );
                       Navigator.of(context).pop(result);
                     },
@@ -1793,3 +1847,10 @@ class _IosFilledButtonState extends State<_IosFilledButton> {
     );
   }
 }
+
+/// Splits a comma / newline separated keyword field.
+List<String> _splitKeywords(String raw) => raw
+    .split(RegExp(r'[,，\n]'))
+    .map((e) => e.trim())
+    .where((e) => e.isNotEmpty)
+    .toList(growable: false);
