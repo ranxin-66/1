@@ -10,12 +10,41 @@ const int kToolDefinitionOverheadTokens = 8;
 
 const int _unknownImageTokens = 1000;
 
-/// Four UTF-8 bytes per token, rounded up, as in the Codex text estimator.
-/// Count scalars in place so a large attachment needs no encoded byte buffer.
-int estimateTokens(String text) =>
-    estimateTokensFromBytes(utf8ByteLength(text));
+/// Estimates tokens by character class instead of raw UTF-8 size.
+///
+/// The old rule (`bytes / 4`) is right for English and badly wrong for CJK:
+/// a Chinese character costs 3 bytes, so it was priced at 0.75 tokens when
+/// cl100k-style vocabularies actually spend 1.0–1.3. On a 3000-character
+/// Chinese history that under-counted by roughly a thousand tokens — enough for
+/// the context budget to overshoot the model's limit or to keep history that
+/// should have been trimmed.
+int estimateTokens(String text) {
+  var cjk = 0;
+  var ascii = 0;
+  var other = 0;
+  for (final rune in text.runes) {
+    if (_isCjk(rune)) {
+      cjk++;
+    } else if (rune <= 0x7F) {
+      ascii++;
+    } else {
+      other++;
+    }
+  }
+  // ~1.15 token per CJK character, 4 ASCII characters per token, and roughly
+  // two tokens per three non-CJK non-ASCII characters (accents, Cyrillic, …).
+  return (cjk * 115 + 99) ~/ 100 + (ascii + 3) ~/ 4 + (other * 2 + 2) ~/ 3;
+}
 
+/// Kept for callers that only have a byte count (streaming, binary payloads).
 int estimateTokensFromBytes(int bytes) => (bytes + 3) ~/ 4;
+
+bool _isCjk(int rune) =>
+    (rune >= 0x2E80 && rune <= 0x9FFF) || // CJK radicals through unified ideographs
+    (rune >= 0xAC00 && rune <= 0xD7AF) || // Hangul
+    (rune >= 0xF900 && rune <= 0xFAFF) || // compatibility ideographs
+    (rune >= 0xFF00 && rune <= 0xFFEF) || // fullwidth forms
+    (rune >= 0x3000 && rune <= 0x303F); // CJK punctuation
 
 int utf8ByteLength(String text) {
   var bytes = 0;
@@ -34,14 +63,24 @@ int utf8ByteLength(String text) {
 /// across two deltas. Rounding is applied once, at the point of use.
 class TokenTextSize {
   int _bytes = 0;
+  int _cjk = 0;
   bool _endsWithHighSurrogate = false;
 
   int get bytes => _bytes;
-  int get tokens => estimateTokensFromBytes(_bytes);
+
+  /// CJK counts by character; the remaining bytes use the ASCII ratio.
+  int get tokens {
+    final nonCjkBytes = _bytes - _cjk * 3;
+    final fromBytes = nonCjkBytes <= 0 ? 0 : (nonCjkBytes + 3) ~/ 4;
+    return (_cjk * 115 + 99) ~/ 100 + fromBytes;
+  }
 
   void add(String text) {
     if (text.isEmpty) return;
     _bytes += utf8ByteLength(text);
+    for (final rune in text.runes) {
+      if (_isCjk(rune)) _cjk++;
+    }
     final first = text.codeUnitAt(0);
     if (_endsWithHighSurrogate && first >= 0xdc00 && first <= 0xdfff) {
       // The two unmatched halves were priced at three bytes each, the pair at four.
