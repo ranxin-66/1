@@ -8,6 +8,8 @@ import '../../../utils/utf16_safe_cut.dart';
 import '../../chat/utils/thinking_tag_parser.dart';
 import 'package:Kelivo/core/providers/external_mounts_provider.dart';
 import 'dart:convert';
+
+import 'package:sillytavern_core/sillytavern_core.dart' as stc;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
@@ -2534,7 +2536,9 @@ class MessageBuilderService {
 
       String joinContents(Iterable<WorldBookEntry> items) {
         return items
-            .map((e) => e.content.trim())
+            // SillyTavern expands macros inside lorebook entries; a card that
+            // says "{{char}} keeps the ledger" must not reach the model raw.
+            .map((e) => _expandWorldBookMacros(e.content, assistantId).trim())
             .where((c) => c.isNotEmpty)
             .join('\n');
       }
@@ -2679,6 +2683,34 @@ class MessageBuilderService {
 
   /// Keep the original single newline beside the persona when there is no
   /// intervening workspace or skills section. New sections use a blank line.
+  /// Expands `{{macro}}` inside a lorebook entry.
+  ///
+  /// SillyTavern cards routinely write entries with `{{char}}`, `{{user}}`,
+  /// `{{getvar::…}}` and friends. Kelivo used to disable any entry containing a
+  /// macro at import time; now the same engine that drives prompt assembly runs
+  /// over the entry text, so those entries work instead of disappearing.
+  String _expandWorldBookMacros(String text, String? assistantId) {
+    if (!text.contains('{{')) return text;
+    try {
+      String user = 'User';
+      String charName = '';
+      try {
+        user = contextProvider.read<UserProvider>().name;
+      } catch (_) {}
+      try {
+        final assistant = contextProvider
+            .read<AssistantProvider>()
+            .getById(assistantId ?? '');
+        charName = assistant?.name ?? '';
+      } catch (_) {}
+      final ctx = stc.MacroContext(charName: charName, userName: user);
+      return stc.MacroEngine(ctx).expand(text);
+    } catch (e) {
+      debugPrint('world book macro expansion failed: $e');
+      return text;
+    }
+  }
+
   void appendWorldBookAfterPrompt(
     List<Map<String, dynamic>> apiMessages,
     String content, {
