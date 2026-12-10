@@ -170,7 +170,9 @@ class _WorldBookPageState extends State<WorldBookPage> {
         book.name.trim().isEmpty ? 'lorebook' : book.name.trim(),
       );
       final exportName = '$fileName.json';
-      final json = jsonEncode(_toRikkaHubExportJson(book));
+      // Export in SillyTavern's own lorebook shape so the file can be
+      // re-imported there without a conversion step.
+      final json = jsonEncode(_toSillyTavernExportJson(book));
 
       if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
         final String? savePath = await FilePicker.platform.saveFile(
@@ -215,6 +217,56 @@ class _WorldBookPageState extends State<WorldBookPage> {
         type: NotificationType.error,
       );
     }
+  }
+
+  /// SillyTavern's native world-info file: `entries` keyed by uid, with the
+  /// ST-only knobs restored from the model.
+  Map<String, dynamic> _toSillyTavernExportJson(WorldBook book) {
+    final entries = <String, dynamic>{};
+    for (var i = 0; i < book.entries.length; i++) {
+      final e = book.entries[i];
+      entries['$i'] = <String, dynamic>{
+        'uid': i,
+        'key': e.keywords,
+        'keysecondary': e.secondaryKeywords,
+        'comment': e.name,
+        'content': e.content,
+        'constant': e.constantActive,
+        'vectorized': false,
+        'selective': e.secondaryKeywords.isNotEmpty,
+        'selectiveLogic': e.selectiveLogic,
+        'addMemo': true,
+        'order': -e.priority,
+        'position': switch (e.position) {
+          WorldBookInjectionPosition.beforeSystemPrompt => 0,
+          WorldBookInjectionPosition.afterSystemPrompt => 1,
+          WorldBookInjectionPosition.topOfChat => 2,
+          WorldBookInjectionPosition.bottomOfChat => 3,
+          WorldBookInjectionPosition.atDepth => 4,
+        },
+        'disable': !e.enabled,
+        'excludeRecursion': false,
+        'preventRecursion': false,
+        'delayUntilRecursion': false,
+        'probability': e.probability,
+        'useProbability': e.useProbability,
+        'depth': e.injectDepth,
+        'group': e.group,
+        'groupOverride': e.groupOverride,
+        'groupWeight': e.groupWeight,
+        'scanDepth': e.scanDepth,
+        'caseSensitive': e.caseSensitive,
+        'matchWholeWords': e.matchWholeWords,
+        'useGroupScoring': false,
+        'automationId': '',
+        'role': e.role == WorldBookInjectionRole.assistant ? 2 : 0,
+        'sticky': e.sticky,
+        'cooldown': e.cooldown,
+        'delay': e.delay,
+        'displayIndex': i,
+      };
+    }
+    return <String, dynamic>{'entries': entries};
   }
 
   Map<String, dynamic> _toRikkaHubExportJson(WorldBook book) {
