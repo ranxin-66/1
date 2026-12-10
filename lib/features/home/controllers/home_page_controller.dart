@@ -1745,7 +1745,81 @@ class HomePageController extends ChangeNotifier {
         );
   }
 
+  /// Minimal SillyTavern-style slash commands.
+  ///
+  /// Returns true when the input was consumed as a command and must not be sent
+  /// as chat text. Anything unrecognised falls through to a normal send, so a
+  /// message that merely starts with a slash is never swallowed.
+  Future<bool> _tryRunSlashCommand(String raw) async {
+    final text = raw.trimLeft();
+    if (!text.startsWith('/')) return false;
+    final space = text.indexOf(RegExp(r'\s'));
+    final name = (space < 0 ? text.substring(1) : text.substring(1, space))
+        .toLowerCase();
+    final args = space < 0 ? '' : text.substring(space + 1).trim();
+
+    void toast(String message) {
+      final ctx = _context;
+      if (!ctx.mounted) return;
+      showAppSnackBar(ctx, message: message, type: NotificationType.info);
+    }
+
+    ChatMessage? lastAssistant() {
+      for (final message in messages.reversed) {
+        if (message.role == 'assistant' && !message.isStreaming) return message;
+      }
+      return null;
+    }
+
+    switch (name) {
+      case 'help':
+        toast(
+          '可用命令：/continue 续写上一条 · /regenerate 重新生成 · '
+          '/send <内容> 直接发送 · /new 新对话',
+        );
+        return true;
+      case 'continue':
+        final last = lastAssistant();
+        if (last == null) {
+          toast('没有可续写的回复');
+          return true;
+        }
+        await startContinueGeneration(last);
+        return true;
+      case 'regenerate':
+        final last = lastAssistant();
+        if (last == null) {
+          toast('没有可重新生成的回复');
+          return true;
+        }
+        await regenerateAtMessage(last);
+        return true;
+      case 'send':
+        if (args.isEmpty) {
+          toast('/send 后面要跟内容');
+          return true;
+        }
+        await sendMessage(ChatInputData(text: args));
+        return true;
+      case 'new':
+        await createNewConversationAnimated();
+        return true;
+      default:
+        // Unknown command: let it go through as ordinary text.
+        return false;
+    }
+  }
+
   Future<ChatInputSubmissionResult> sendMessage(ChatInputData input) async {
+    // Slash commands are handled before anything is written to the chat.
+    if (input.text.trimLeft().startsWith('/')) {
+      try {
+        final handled = await _tryRunSlashCommand(input.text);
+        if (handled) return ChatInputSubmissionResult.sent;
+      } catch (e) {
+        debugPrint('slash command failed: $e');
+      }
+    }
     final submission = input.draftSubmission;
     final drafts = _composerDrafts;
     if (submission == null || drafts == null) {
