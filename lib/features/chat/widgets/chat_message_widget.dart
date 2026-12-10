@@ -16,6 +16,8 @@ import 'response_truncation_notice.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/material.dart';
+
+import '../../../core/utils/st_message_renderer.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/foundation.dart'
     show
@@ -3064,6 +3066,30 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     return _buildBubbleContainer(context: context, isUser: false, child: child);
   }
 
+  /// Expands `{{macros}}` / `<% ejs %>` for display, the way the 酒馆助手 and
+  /// 提示词模板 extensions do in SillyTavern. Cached per message revision so a
+  /// rebuild does not re-run the engine on every frame.
+  String _stRenderedText(BuildContext context, String raw) {
+    if (!needsStDisplayRendering(raw)) return raw;
+    final cacheKey = '${widget.message.id}:${raw.length}:${raw.hashCode}';
+    final cached = _stRenderCache[cacheKey];
+    if (cached != null) return cached;
+    var userName = '';
+    try {
+      userName = context.read<UserProvider>().effectiveUserName;
+    } catch (_) {}
+    final rendered = renderStDisplayText(
+      raw,
+      charName: widget.assistantName ?? '',
+      userName: userName,
+    );
+    if (_stRenderCache.length > 64) _stRenderCache.clear();
+    _stRenderCache[cacheKey] = rendered;
+    return rendered;
+  }
+
+  final Map<String, String> _stRenderCache = <String, String>{};
+
   Widget _buildAssistantTextContent(
     BuildContext context,
     String visualContent,
@@ -3276,7 +3302,9 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
         context: context,
         child: _buildAssistantTextContent(
           context,
-          visualContent,
+          // SillyTavern renders macros / EJS at display time (酒馆助手 +
+          // 提示词模板). Stored text stays raw; only this view is expanded.
+          _stRenderedText(context, visualContent),
           enableAssistantMarkdown,
           citationIndexResolver,
           contentKey: contentKey,
