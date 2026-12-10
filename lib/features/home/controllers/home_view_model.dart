@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/assistant.dart';
+import 'package:sillytavern_core/sillytavern_core.dart' as stc;
 import '../../../core/models/reasoning_request.dart';
 import '../../../core/models/chat_message.dart';
 import '../../../core/models/compress_context_options.dart';
@@ -1245,6 +1246,23 @@ class HomeViewModel extends ChangeNotifier {
 
     if (restoringEntry || fresh) return conversation;
 
+    // SillyTavern greeting: a fresh chat opens with the card's `first_mes`
+    // (or the first alternate greeting when the card has no opening line).
+    // Ordered before the assistant's preset messages so it reads as turn one.
+    try {
+      final greeting = _stGreeting(a);
+      if (greeting != null && currentConversation?.id == conversation.id) {
+        final seeded = await _chatService.addMessage(
+          conversationId: conversation.id,
+          role: 'assistant',
+          content: greeting,
+        );
+        await _chatController.appendPersistedTailMessages(<ChatMessage>[seeded]);
+      }
+    } catch (e) {
+      debugPrint('ST greeting injection failed: $e');
+    }
+
     // Inject assistant preset messages into new conversation (ordered)
     try {
       final presets = ap.getPresetMessagesForAssistant(a?.id);
@@ -1272,6 +1290,29 @@ class HomeViewModel extends ChangeNotifier {
 
     if (currentConversation?.id == conversation.id) onScrollToBottom?.call();
     return conversation;
+  }
+
+  /// Reads the opening line out of an assistant imported from a SillyTavern
+  /// card, preferring `first_mes` and falling back to the first alternate
+  /// greeting. Returns null when the assistant carries no card.
+  static String? _stGreeting(Assistant? assistant) {
+    final payload = assistant?.stCard;
+    if (payload == null) return null;
+    try {
+      final raw = payload['card'] is Map
+          ? Map<String, Object?>.from(payload['card'] as Map)
+          : payload;
+      final card = stc.CharaCard.fromJson(Map<String, dynamic>.from(raw));
+      final greetings = card.allGreetings
+          .map((g) => g.trim())
+          .where((g) => g.isNotEmpty)
+          .toList(growable: false);
+      if (greetings.isEmpty) return null;
+      return greetings.first;
+    } catch (e) {
+      debugPrint('ST greeting parse failed: $e');
+      return null;
+    }
   }
 
   Future<void> toggleTemporaryConversation() async {
