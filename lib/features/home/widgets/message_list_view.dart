@@ -46,6 +46,8 @@ import '../services/local_tools_service.dart';
 import '../services/tool_approval_service.dart';
 import '../utils/chat_layout_constants.dart';
 import 'model_icon.dart';
+import '../../../core/services/chat/chat_service.dart';
+import '../../../core/providers/assistant_provider.dart';
 
 /// Callback types for message list view actions
 typedef OnVersionChange = Future<void> Function(String groupId, int version);
