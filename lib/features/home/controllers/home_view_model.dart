@@ -697,9 +697,29 @@ class HomeViewModel extends ChangeNotifier {
 
     _chatActions.onScheduleImageSanitize = onScheduleImageSanitize;
 
-    final sourceAssistant = _contextProvider
+    var sourceAssistant = _contextProvider
         .read<AssistantProvider>()
         .resolveConversationAssistant(conversation.assistantId);
+
+    // Group chat: rotate the speaker through the roster stored on the
+    // conversation. The turn counter lives in extras so it survives restarts.
+    try {
+      final groupSettings = ConversationPromptSettings.fromExtras(
+        conversation.extras ?? const <String, dynamic>{},
+      );
+      final roster = groupSettings.groupAssistantIds;
+      if (roster.length > 1) {
+        final turn =
+            (conversation.extras ?? const <String, dynamic>{})[ConversationPromptSettings
+                    .groupTurnKey]
+                as int? ??
+            0;
+        final picked = _contextProvider
+            .read<AssistantProvider>()
+            .getById(roster[turn % roster.length]);
+        if (picked != null) sourceAssistant = picked;
+      }
+    } catch (_) {}
     await _clearSuggestionsFor(conversation.id);
 
     onHapticFeedback?.call();
