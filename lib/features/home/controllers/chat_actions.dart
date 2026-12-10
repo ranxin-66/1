@@ -1495,6 +1495,18 @@ class ChatActions {
         return;
       }
       await _executeGeneration(ctx);
+
+      // Continuation: stitch the new text onto the message being extended and
+      // drop the bookkeeping turns, so the chat reads like SillyTavern's
+      // "the same reply got longer" instead of an extra exchange.
+      if (input.isContinuation && input.continueSourceMessageId != null) {
+        await _mergeContinuation(
+          sourceMessageId: input.continueSourceMessageId!,
+          prefill: input.continuePrefill!.trim(),
+          assistantMessage: assistantMessage,
+          userMessage: userMessage,
+        );
+      }
     } catch (e) {
       if (!_activeAssistantMessages.isActive(assistantMessage)) return;
       await handleSendGenerationFailure(
@@ -2909,6 +2921,39 @@ class ChatActions {
   }
 
   /// Execute generation with the given context.
+  /// Folds a continuation reply back into the message it extends.
+  ///
+  /// Best effort: if anything here fails the continuation text still exists as
+  /// its own message, which is worse to look at but never loses content.
+  Future<void> _mergeContinuation({
+    required String sourceMessageId,
+    required String prefill,
+    required ChatMessage assistantMessage,
+    required ChatMessage userMessage,
+  }) async {
+    try {
+      final continuation = assistantMessage.content.trim();
+      if (continuation.isEmpty) return;
+      final separator =
+          prefill.endsWith('\n') || continuation.startsWith('\n') ? '' : '\n\n';
+      await chatService.updateMessage(
+        sourceMessageId,
+        content: '$prefill$separator$continuation',
+      );
+      await chatService.deleteMessage(assistantMessage.id);
+    } catch (e) {
+      debugPrint('continuation merge failed, keeping both messages: $e');
+    }
+    // The zero-width user turn was only there to satisfy the send guard.
+    try {
+      if (userMessage.content.trim().isEmpty) {
+        await chatService.deleteMessage(userMessage.id);
+      }
+    } catch (e) {
+      debugPrint('continuation placeholder cleanup failed: $e');
+    }
+  }
+
   Future<void> _executeGeneration(stream_ctrl.GenerationContext ctx) async {
     if (AppExitFlush.isExiting ||
         isStopping(ctx.assistantMessage.conversationId)) {
