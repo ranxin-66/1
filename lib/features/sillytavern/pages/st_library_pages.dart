@@ -6,21 +6,42 @@ import '../../../core/models/assistant.dart';
 import '../../../core/models/assistant_regex.dart';
 import '../../../core/providers/assistant_provider.dart';
 import '../../../core/services/sillytavern/st_import_committer.dart';
+import '../../../core/services/sillytavern/st_preset_store.dart';
 import '../../../core/services/sillytavern/st_import_service.dart';
 import '../../../core/services/sillytavern/st_prompt_assembly_service.dart';
 import '../../../icons/lucide_adapter.dart';
 
-/// 预设：查看从 SillyTavern 角色卡带进来的生成预设与提示词顺序。
+/// 预设：全局预设库。
 ///
-/// 预设不是一个独立实体 —— 它跟着助手走（存在 `Assistant.stCard` 里），
-/// 所以这一页是按助手聚合的视图，开关直接改助手上的 `stPromptOrderEnabled`。
-class StPresetsPage extends StatelessWidget {
+/// 预设不再挂在某个助手上——导入后进池子，选中的那个对所有聊天生效；
+/// 角色卡自带预设仍然优先（见 `StPromptAssemblyService`）。
+class StPresetsPage extends StatefulWidget {
   const StPresetsPage({super.key});
 
   @override
+  State<StPresetsPage> createState() => _StPresetsPageState();
+}
+
+class _StPresetsPageState extends State<StPresetsPage> {
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    await StPresetStore.instance.load();
+    if (!mounted) return;
+    setState(() => _loading = false);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final assistants = context.watch<AssistantProvider>().assistants;
-    final withPreset = assistants.where(_hasPreset).toList(growable: false);
+    final store = StPresetStore.instance;
+    final entries = store.entries;
+    final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -33,38 +54,99 @@ class StPresetsPage extends StatelessWidget {
           IconButton(
             tooltip: '导入预设 JSON',
             icon: const Icon(Lucide.Download),
-            onPressed: () => _pickStFiles(context, wantPreset: true),
+            onPressed: () async {
+              await _pickStFiles(context, wantPreset: true);
+              await _reload();
+            },
           ),
         ],
       ),
-      body: withPreset.isEmpty
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : entries.isEmpty
           ? _EmptyHint(
               icon: Lucide.FileText,
               title: '还没有导入预设',
               body:
-                  '点右上角导入酒馆的预设 JSON（openai preset / 预设导出），'
-                  '会挂到当前助手并开启它的提示词顺序。\n'
-                  '导入角色卡时，同一批文件里的预设也会自动挂上去。',
+                  '点右上角导入酒馆的预设 JSON（openai preset / 预设导出）。\n'
+                  '预设进全局库，选中的那个对所有聊天生效；角色卡自带的预设仍然优先。',
               actionLabel: '导入预设',
-              onAction: () => _pickStFiles(context, wantPreset: true),
+              onAction: () async {
+                await _pickStFiles(context, wantPreset: true);
+                await _reload();
+              },
             )
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
-              itemCount: withPreset.length,
+              itemCount: entries.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                final assistant = withPreset[index];
-                return _PresetCard(assistant: assistant);
+                final entry = entries[index];
+                final selected = store.selectedEntry?.id == entry.id;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () async {
+                    await store.select(entry.id);
+                    await _reload();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? cs.primary.withValues(alpha: 0.16)
+                          : cs.surfaceContainerHighest.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(14),
+                      border: selected
+                          ? Border.all(
+                              color: cs.primary.withValues(alpha: 0.45),
+                            )
+                          : null,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                entry.name.isEmpty ? '未命名预设' : entry.name,
+                                style: TextStyle(
+                                  color: cs.onSurface,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${entry.preset.prompts.length} 个提示词块'
+                                '${selected ? ' · 当前使用' : ''}',
+                                style: TextStyle(
+                                  color: cs.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '删除',
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: cs.error,
+                          ),
+                          onPressed: () async {
+                            await store.remove(entry.id);
+                            await _reload();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                );
               },
             ),
     );
-  }
-
-  static bool _hasPreset(Assistant assistant) {
-    final card = assistant.stCard;
-    if (card == null) return false;
-    final preset = card[StPromptAssemblyService.presetKey];
-    return preset is Map;
   }
 }
 
@@ -418,16 +500,16 @@ Future<void> _pickStFiles(
         problems.add('${file.name}：不是预设文件');
         continue;
       }
-      final outcome = await StImportCommitter.applyPresetToAssistant(
-        assistantProvider: provider,
-        assistantId: assistant.id,
-        preset: plan.preset!,
+      // Presets go into the global pool instead of being welded to whichever
+      // assistant happened to be selected.
+      await StPresetStore.instance.add(
+        StPresetEntry(
+          id: '${DateTime.now().microsecondsSinceEpoch}_${plan.preset!.name}',
+          name: plan.preset!.name,
+          preset: plan.preset!,
+        ),
       );
-      if (outcome.errors.isEmpty) {
-        applied++;
-      } else {
-        problems.addAll(outcome.errors);
-      }
+      applied++;
     } else {
       if (plan.kind != StArtifactKind.regexScripts) {
         problems.add('${file.name}：不是正则脚本文件');
