@@ -6,6 +6,7 @@ import '../../scheduled_tasks/pages/scheduled_tasks_page.dart';
 import 'package:flutter/material.dart';
 
 import '../../sillytavern/pages/st_library_pages.dart';
+import 'personas_page.dart';
 import '../../../l10n/app_localizations.dart';
 
 import 'package:provider/provider.dart';
@@ -237,6 +238,18 @@ class SettingsPage extends StatelessWidget {
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const ProvidersPage()),
+                  );
+                },
+              ),
+              _iosDivider(context),
+              // 人设（酒馆 Persona）：模型眼里的「你是谁」。
+              _iosNavRow(
+                context,
+                icon: Icons.person_outline,
+                label: '人设',
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PersonasPage()),
                   );
                 },
               ),
