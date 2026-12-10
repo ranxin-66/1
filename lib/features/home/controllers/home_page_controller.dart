@@ -2741,22 +2741,20 @@ class HomePageController extends ChangeNotifier {
   /// generation. Until that lands, this puts a ready-to-send continuation
   /// instruction in the composer, focused, so one tap finishes the job.
   Future<void> startContinueGeneration(ChatMessage message) async {
-    final ctx = _context;
-    if (!ctx.mounted) return;
-    const prompt =
-        '（接着上面这条回复继续写：不要重复已经写过的内容，直接从断点续写，保持同样的语气与格式）';
-    try {
-      await _inputController.flushMessageInput();
-    } catch (_) {}
-    if (!ctx.mounted) return;
-    _inputController.text = prompt;
-    _inputController.selection = TextSelection.collapsed(
-      offset: prompt.length,
+    if (currentConversation == null) return;
+    final content = message.content.trim();
+    if (content.isEmpty) return;
+    // Real continuation: the request ends with this assistant text (see
+    // ChatInputData.continuePrefill), so the model keeps writing instead of
+    // answering an empty prompt. The zero-width user turn exists only because
+    // the send path requires non-empty input.
+    await sendMessage(
+      ChatInputData(
+        text: '\u200B',
+        continuePrefill: content,
+        continueSourceMessageId: message.id,
+      ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_context.mounted) return;
-      _inputFocus.requestFocus();
-    });
   }
 
   Future<void> startUserMessageEdit(ChatMessage message) async {
