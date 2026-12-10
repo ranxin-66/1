@@ -37,6 +37,7 @@ class HomeMobileScaffold extends StatelessWidget {
     required this.providerName,
     required this.modelDisplay,
     required this.onToggleDrawer,
+    this.onOpenGroupChat,
     required this.onDismissKeyboard,
     required this.onSelectConversation,
     required this.onNewConversation,
@@ -61,6 +62,9 @@ class HomeMobileScaffold extends StatelessWidget {
   final String? providerName;
   final String? modelDisplay;
   final VoidCallback onToggleDrawer;
+
+  /// Opens the group-chat member picker for the current conversation.
+  final VoidCallback? onOpenGroupChat;
   final VoidCallback onDismissKeyboard;
   final void Function(String id) onSelectConversation;
   final VoidCallback onNewConversation;
@@ -262,6 +266,13 @@ class HomeMobileScaffold extends StatelessWidget {
               ],
             ),
       actions: [
+        IosIconButton(
+          size: 20,
+          minSize: 44,
+          onTap: onOpenGroupChat,
+          semanticLabel: '群聊成员',
+          icon: Icons.group_outlined,
+        ),
         IosIconButton(
           size: 20,
           minSize: 44,
