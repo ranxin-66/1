@@ -104,6 +104,7 @@ import '../widgets/scroll_nav_buttons.dart';
 import '../widgets/message_list_view.dart';
 import '../widgets/chat_input_section.dart';
 import '../widgets/conversation_system_prompt_button.dart';
+import '../widgets/group_chat_sheet.dart';
 import '../widgets/chat_input_overlay_layout.dart';
 import '../widgets/chat_selection_app_bar.dart';
 import '../widgets/chat_selection_action_bar.dart';
@@ -1319,6 +1320,11 @@ class _HomePageState extends State<HomePage>
         providerName: providerName,
         modelDisplay: modelDisplay,
         onToggleDrawer: () => _drawerController.toggle(),
+        onOpenGroupChat: () {
+          final id = _controller.currentConversation?.id;
+          if (id == null) return;
+          editConversationGroupChat(context, conversationId: id);
+        },
         onDismissKeyboard: _controller.dismissKeyboard,
         onSelectConversation: (id) {
           _openChatSurface();
