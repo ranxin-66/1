@@ -29,6 +29,7 @@ enum MessageVersionDeleteScope { current, others, all }
 
 enum MessageMoreAction {
   toggleFavorite,
+  continueGeneration,
   edit,
   fork,
   deleteCurrentVersion(MessageVersionDeleteScope.current),
@@ -489,6 +490,16 @@ class _MessageMoreSheetState extends State<_MessageMoreSheet> {
                     ]),
                     const SizedBox(height: 12),
                     _actionGroup([
+                      if (widget.message.role != 'user')
+                        _actionItem(
+                          icon: Lucide.CornerDownLeft,
+                          label: '续写这条回复',
+                          onTap: () {
+                            Navigator.of(
+                              context,
+                            ).pop(MessageMoreAction.continueGeneration);
+                          },
+                        ),
                       if (widget.message.role != 'user')
                         _actionItem(
                           icon: Lucide.Pencil,
