@@ -376,6 +376,11 @@ class SettingsProvider extends ChangeNotifier {
       'display_show_genui_header_v1';
   static const String _displayEnableAssistantMarkdownKey =
       'display_enable_assistant_markdown_v1';
+
+  /// SillyTavern messages are drawn as HTML inside the Tavern. With this on, a
+  /// message body that carries markup is laid out natively instead of being
+  /// shown as literal tags.
+  static const String _stHtmlRenderKey = 'display_st_html_render_enabled';
   static const String _displayShowChatListDateKey =
       'display_show_chat_list_date_v1';
   static const String _imageCropperEnabledKey = 'image_cropper_enabled_v1';
@@ -1435,6 +1440,7 @@ class SettingsProvider extends ChangeNotifier {
     _showGenUiHeader = prefs.getBool(_displayShowGenUiHeaderKey) ?? true;
     _enableAssistantMarkdown =
         prefs.getBool(_displayEnableAssistantMarkdownKey) ?? true;
+    _stHtmlRender = prefs.getBool(_stHtmlRenderKey) ?? true;
     _showChatListDate = prefs.getBool(_displayShowChatListDateKey) ?? false;
     _imageCropperEnabled = prefs.getBool(_imageCropperEnabledKey) ?? false;
     _imageUploadQuality = switch (prefs.getString(_imageUploadQualityKey)) {
@@ -6513,6 +6519,16 @@ Requirements:
     await prefs.setBool(_displayEnableAssistantMarkdownKey, v);
   }
 
+  // Display: lay out SillyTavern HTML messages (酒馆渲染)
+  bool _stHtmlRender = true;
+  bool get stHtmlRender => _stHtmlRender;
+  Future<void> setStHtmlRender(bool v) async {
+    if (_stHtmlRender == v) return;
+    _stHtmlRender = v;
+    notifyListeners();
+    await _preferences.setBool(_stHtmlRenderKey, v);
+  }
+
   // Display: show chat list date
   bool _showChatListDate = false;
   bool get showChatListDate => _showChatListDate;
@@ -7456,6 +7472,7 @@ Requirements:
     copy._enableUserMarkdown = _enableUserMarkdown;
     copy._enableReasoningMarkdown = _enableReasoningMarkdown;
     copy._enableAssistantMarkdown = _enableAssistantMarkdown;
+    copy._stHtmlRender = _stHtmlRender;
     copy._showGenUiHeader = _showGenUiHeader;
     copy._showChatListDate = _showChatListDate;
     copy._autoCollapseCodeBlock = _autoCollapseCodeBlock;
@@ -7706,6 +7723,14 @@ class _SocksProxyHttpOverrides extends HttpOverrides {
 
 enum ProviderKind { openai, google, claude }
 
+/// Transport an openai-kind provider speaks.
+///
+/// [chat] keeps the Chat Completions path byte-identical to the existing
+/// behaviour; the other values drive raw prompt-completion backends
+/// (llama.cpp server / text-generation-webui, KoboldCpp, Ollama) that never
+/// serve `/chat/completions`.
+enum CompletionApi { chat, completionsSse, koboldGenerate, ollamaGenerate }
+
 // Background rendering mode for chat message bubbles
 enum ChatMessageBackgroundStyle { defaultStyle, frosted, solid }
 
@@ -7740,6 +7765,9 @@ class ProviderConfig {
   final ProviderKind?
   providerType; // Explicit provider type to avoid misclassification
   final String? chatPath; // openai only
+  // openai only: raw prompt-completion transport instead of Chat Completions.
+  final CompletionApi completionApi;
+  final String completionPromptTemplate;
   final bool? useResponseApi; // openai only
   final bool promptCacheKeyEnabled; // openai only
   // Statistics: what this provider bills against the model's list price, and
@@ -7856,6 +7884,30 @@ class ProviderConfig {
   static const String claudePromptCachingTtl5m = '5m';
   static const String claudePromptCachingTtl1h = '1h';
 
+  /// Default prompt template for [CompletionApi] text-completion backends.
+  /// `{{system}}`, `{{history}}` and `{{prompt}}` are replaced by
+  /// `buildTextCompletionPrompt` before the request is sent.
+  static const String defaultCompletionPromptTemplate =
+      '<|im_start|>system\n{{system}}<|im_end|>\n'
+      '{{history}}\n'
+      '<|im_start|>user\n{{prompt}}<|im_end|>\n'
+      '<|im_start|>assistant\n';
+
+  /// Label for the completion-mode picker. This fork keeps the Tavern-side
+  /// provider labels hardcoded in Chinese instead of going through l10n.
+  static String completionApiLabel(CompletionApi api) {
+    switch (api) {
+      case CompletionApi.chat:
+        return '聊天补全';
+      case CompletionApi.completionsSse:
+        return '文本补全 SSE';
+      case CompletionApi.koboldGenerate:
+        return 'KoboldCpp';
+      case CompletionApi.ollamaGenerate:
+        return 'Ollama';
+    }
+  }
+
   static String resolveClaudePromptCachingTtl(String? value) {
     switch (value?.trim().toLowerCase()) {
       case claudePromptCachingTtl1h:
@@ -7897,6 +7949,8 @@ class ProviderConfig {
     this.autoVersionDisabled = false,
     this.providerType,
     this.chatPath,
+    this.completionApi = CompletionApi.chat,
+    this.completionPromptTemplate = defaultCompletionPromptTemplate,
     this.useResponseApi,
     this.promptCacheKeyEnabled = false,
     this.priceRate = 1,
@@ -7965,6 +8019,8 @@ class ProviderConfig {
     bool? autoVersionDisabled,
     ProviderKind? providerType,
     String? chatPath,
+    CompletionApi? completionApi,
+    String? completionPromptTemplate,
     bool? useResponseApi,
     bool? promptCacheKeyEnabled,
     double? priceRate,
@@ -8022,6 +8078,9 @@ class ProviderConfig {
     autoVersionDisabled: autoVersionDisabled ?? this.autoVersionDisabled,
     providerType: providerType ?? this.providerType,
     chatPath: chatPath ?? this.chatPath,
+    completionApi: completionApi ?? this.completionApi,
+    completionPromptTemplate:
+        completionPromptTemplate ?? this.completionPromptTemplate,
     useResponseApi: useResponseApi ?? this.useResponseApi,
     promptCacheKeyEnabled: promptCacheKeyEnabled ?? this.promptCacheKeyEnabled,
     priceRate: priceRate ?? this.priceRate,
@@ -8101,6 +8160,10 @@ class ProviderConfig {
     'autoVersionDisabled': autoVersionDisabled,
     'providerType': providerType?.name,
     'chatPath': chatPath,
+    if (completionApi != CompletionApi.chat)
+      'completionApi': completionApi.name,
+    if (completionPromptTemplate != defaultCompletionPromptTemplate)
+      'completionPromptTemplate': completionPromptTemplate,
     'useResponseApi': useResponseApi,
     'promptCacheKeyEnabled': promptCacheKeyEnabled,
     if (priceRate != 1) 'priceRate': priceRate,
@@ -8171,6 +8234,13 @@ class ProviderConfig {
           )
         : null,
     chatPath: json['chatPath'] as String?,
+    completionApi: CompletionApi.values.firstWhere(
+      (e) => e.name == (json['completionApi'] ?? '').toString(),
+      orElse: () => CompletionApi.chat,
+    ),
+    completionPromptTemplate:
+        json['completionPromptTemplate'] as String? ??
+        defaultCompletionPromptTemplate,
     useResponseApi: json['useResponseApi'] as bool?,
     promptCacheKeyEnabled: json['promptCacheKeyEnabled'] as bool? ?? false,
     priceRate: (json['priceRate'] as num?)?.toDouble() ?? 1,

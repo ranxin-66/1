@@ -83,6 +83,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   final _saJsonCtrl = TextEditingController();
   bool _enabled = true;
   bool _useResp = false; // openai
+  CompletionApi _completionApi = CompletionApi.chat; // openai
+  final _completionTemplateCtrl = TextEditingController(); // openai
   bool _promptCacheKeyEnabled = false; // openai
   bool _vertexAI = false; // google
   bool _showApiKey = false; // toggle visibility
@@ -125,6 +127,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
     );
     _pathCtrl.text = _cfg.chatPath ?? '/chat/completions';
     _useResp = _cfg.useResponseApi ?? false;
+    _completionApi = _cfg.completionApi;
+    _completionTemplateCtrl.text = _cfg.completionPromptTemplate;
     _promptCacheKeyEnabled = _cfg.promptCacheKeyEnabled;
     _vertexAI = _cfg.vertexAI ?? false;
     _locationCtrl.text = _cfg.location ?? '';
@@ -146,6 +150,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
     _baseEditor.dispose();
     _baseCtrl.dispose();
     _pathCtrl.dispose();
+    _completionTemplateCtrl.dispose();
     _locationCtrl.dispose();
     _projectCtrl.dispose();
     _saJsonCtrl.dispose();
@@ -750,6 +755,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
             if (!_cfg.isFal && widget.keyName.toLowerCase() != 'kelivoin')
               _providerKindRow(context),
             _providerGroupRow(context, groupName: groupName),
+            if (_kind == ProviderKind.openai && !_cfg.isFal && !_cfg.isOAuth)
+              _completionApiRow(context),
             _iosRow(
               context,
               label: l10n.providerDetailPageEnabledTitle,
@@ -988,6 +995,18 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
               setState(() {});
               _save();
             },
+          ),
+        ],
+        if (_kind == ProviderKind.openai &&
+            !_cfg.isFal &&
+            _completionApi != CompletionApi.chat) ...[
+          const SizedBox(height: 12),
+          _multilineRow(
+            context,
+            label: '提示词模板',
+            controller: _completionTemplateCtrl,
+            hint: ProviderConfig.defaultCompletionPromptTemplate,
+            onChanged: (_) => _save(),
           ),
         ],
         if (_kind == ProviderKind.google) ...[
@@ -1663,6 +1682,123 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
     );
   }
 
+  Widget _completionApiRow(BuildContext context) {
+    return _TactileRow(
+      onTap: _showCompletionApiSheet,
+      builder: (pressed) {
+        final cs = Theme.of(context).colorScheme;
+        final base = cs.onSurface;
+        final target = pressed
+            ? (Color.lerp(base, cs.surface, 0.55) ?? base)
+            : base;
+        return TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: target),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          builder: (context, color, _) {
+            final c = color ?? base;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '接口模式',
+                      style: TextStyle(fontSize: 15, color: c),
+                    ),
+                  ),
+                  Text(
+                    ProviderConfig.completionApiLabel(_completionApi),
+                    style: TextStyle(fontSize: 15, color: c),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Lucide.ChevronRight, size: 16, color: c),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showCompletionApiSheet() async {
+    final cs = Theme.of(context).colorScheme;
+    final selected = await showModalBottomSheet<CompletionApi>(
+      context: context,
+      backgroundColor: context.overlaySurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: cs.onSurface.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final api in CompletionApi.values)
+                  _completionApiTile(ctx, api),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (selected != null) {
+      setState(() => _completionApi = selected);
+      await _save();
+    }
+  }
+
+  Widget _completionApiTile(BuildContext ctx, CompletionApi api) {
+    final cs = Theme.of(ctx).colorScheme;
+    final selected = _completionApi == api;
+    return _TactileRow(
+      pressedScale: 1.00,
+      haptics: false,
+      onTap: () => Navigator.of(ctx).pop(api),
+      builder: (pressed) {
+        final base = cs.onSurface;
+        final target = pressed
+            ? (Color.lerp(base, cs.surface, 0.55) ?? base)
+            : base;
+        return TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: target),
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          builder: (context, color, _) {
+            final c = color ?? base;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      ProviderConfig.completionApiLabel(api),
+                      style: TextStyle(fontSize: 15, color: c),
+                    ),
+                  ),
+                  if (selected) Icon(Icons.check, color: cs.primary),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _providerGroupRow(BuildContext context, {required String groupName}) {
     final l10n = AppLocalizations.of(context)!;
     return _TactileRow(
@@ -1874,6 +2010,12 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
       useResponseApi: _kind == ProviderKind.openai
           ? _useResp
           : old.useResponseApi,
+      completionApi: _kind == ProviderKind.openai
+          ? _completionApi
+          : old.completionApi,
+      completionPromptTemplate: _kind == ProviderKind.openai
+          ? _completionTemplateCtrl.text
+          : old.completionPromptTemplate,
       promptCacheKeyEnabled: _kind == ProviderKind.openai
           ? _promptCacheKeyEnabled
           : old.promptCacheKeyEnabled,

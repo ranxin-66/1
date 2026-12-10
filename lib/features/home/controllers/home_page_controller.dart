@@ -31,6 +31,7 @@ import '../../../core/models/chat_message.dart';
 import '../../../core/models/message_part.dart';
 import '../../../core/models/conversation.dart';
 import '../../sillytavern/widgets/st_greeting_sheet.dart';
+import '../../../core/services/sillytavern/st_script_engine.dart';
 import '../../../core/models/reasoning_request.dart';
 import '../../../core/models/workspace_binding.dart';
 import '../../../core/providers/workspace_provider.dart';
@@ -1771,11 +1772,44 @@ class HomePageController extends ChangeNotifier {
       return null;
     }
 
+    // Scoped STscript engine: variables, /echo, /sys, /if, /while, /pass …
+    // It only claims the commands it owns; everything else — including the
+    // commands handled by the switch below — comes back `handled == false`, so
+    // the existing behaviour is untouched.
+    try {
+      final scriptRunner = StScriptRunner(
+        conversationId: currentConversation?.id,
+      );
+      final scriptResult = await scriptRunner.execute(
+        text,
+        deferCommands: StScriptRunner.kHostCommands,
+      );
+      if (scriptResult.handled) {
+        for (final systemText in scriptResult.systemTexts) {
+          StScriptVariableStore.instance.addPendingSystemText(
+            currentConversation?.id,
+            systemText,
+          );
+        }
+        final scriptedOutput = scriptResult.visibleText.trim();
+        if (scriptedOutput.isNotEmpty) toast(scriptedOutput);
+        return true;
+      }
+      if (scriptResult.error != null) {
+        debugPrint('st script failed: ${scriptResult.error}');
+      }
+    } catch (e) {
+      debugPrint('st script failed: $e');
+    }
+
     switch (name) {
       case 'help':
         toast(
-          '可用命令：/continue 续写上一条 · /regenerate 重新生成 · '
-          '/send <内容> 直接发送 · /new 新对话',
+          '基础：/continue 续写 · /regenerate 重新生成 · /send <内容> 直接发送 · /new 新对话\n'
+          '变量：/setvar k=v · /getvar k · /addvar k=v · /incvar k · /decvar k · '
+          '/delvar k · /listvar（全局把 var 换成 globalvar）\n'
+          '流程：/if a eq b … {:else} … {:/if} · /while … {:/while} · /break · '
+          '/pass · /echo 文本 · /sys 系统注入 · /comment 注释',
         );
         return true;
       case 'continue':

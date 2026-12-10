@@ -63,6 +63,7 @@ class _AddProviderSheetState extends State<_AddProviderSheet>
       _openaiKey,
       _openaiBase,
       _openaiPath,
+      _openaiTemplate,
       _googleName,
       _googleKey,
       _googleBase,
@@ -143,6 +144,10 @@ class _AddProviderSheetState extends State<_AddProviderSheet>
     text: '/chat/completions',
   );
   bool _openaiUseResponse = false;
+  CompletionApi _openaiCompletionApi = CompletionApi.chat;
+  late final TextEditingController _openaiTemplate = TextEditingController(
+    text: ProviderConfig.defaultCompletionPromptTemplate,
+  );
 
   // Google
   bool _googleEnabled = true;
@@ -247,6 +252,51 @@ class _AddProviderSheetState extends State<_AddProviderSheet>
             controller: _openaiPath,
             hint: '/chat/completions',
           ),
+        const SizedBox(height: 10),
+        _completionApiRow(),
+        if (_openaiCompletionApi != CompletionApi.chat) ...[
+          const SizedBox(height: 10),
+          _multilineRow(
+            label: '提示词模板',
+            controller: _openaiTemplate,
+            hint: ProviderConfig.defaultCompletionPromptTemplate,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _completionApiRow() {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '接口模式',
+            style: TextStyle(
+              fontSize: 13,
+              color: cs.onSurface.withValues(alpha: 0.8),
+            ),
+          ),
+        ),
+        DropdownButton<CompletionApi>(
+          value: _openaiCompletionApi,
+          underline: const SizedBox.shrink(),
+          isDense: true,
+          dropdownColor: context.overlaySurface,
+          style: TextStyle(fontSize: 14, color: cs.onSurface),
+          items: [
+            for (final api in CompletionApi.values)
+              DropdownMenuItem<CompletionApi>(
+                value: api,
+                child: Text(ProviderConfig.completionApiLabel(api)),
+              ),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() => _openaiCompletionApi = value);
+          },
+        ),
       ],
     );
   }
@@ -413,6 +463,10 @@ class _AddProviderSheetState extends State<_AddProviderSheet>
                   ? '/chat/completions'
                   : _openaiPath.text.trim()),
         useResponseApi: _openaiUseResponse,
+        completionApi: _openaiCompletionApi,
+        completionPromptTemplate: _openaiTemplate.text.trim().isEmpty
+            ? ProviderConfig.defaultCompletionPromptTemplate
+            : _openaiTemplate.text,
         models: const [],
         modelOverrides: const {},
         proxyEnabled: false,

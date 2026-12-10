@@ -60,6 +60,26 @@ class _AssistantExpressionTabState extends State<AssistantExpressionTab> {
     await _reload();
   }
 
+  Future<void> _importFolder() async {
+    final folder = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择立绘文件夹',
+    );
+    if (folder == null) return;
+    final count = await StExpressionStore.instance.importFolder(
+      widget.assistantId,
+      folder,
+    );
+    await _reload();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          count == 0 ? '这个文件夹里没有能识别的表情图（joy/anger/难过…）' : '已识别 $count 种表情',
+        ),
+      ),
+    );
+  }
+
   Future<void> _clear(StEmotion emotion) async {
     await StExpressionStore.instance.setEmotion(
       widget.assistantId,
@@ -85,6 +105,10 @@ class _AssistantExpressionTabState extends State<AssistantExpressionTab> {
           '这是外观提示，猜不出情绪就沿用上一张，不影响生成。',
           style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12, height: 1.5),
         ),
+        const SizedBox(height: 12),
+        _folderCard(cs),
+        const SizedBox(height: 16),
+        _displayCard(cs),
         const SizedBox(height: 16),
         for (final emotion in StEmotion.values)
           _row(emotion, map[emotion.name], cs),
@@ -152,6 +176,112 @@ class _AssistantExpressionTabState extends State<AssistantExpressionTab> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _folderCard(ColorScheme cs) {
+    final folder = StExpressionStore.instance.folderFor(widget.assistantId);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: _importFolder,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: cs.primaryContainer.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.folder_open, size: 20, color: cs.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '从文件夹自动识别',
+                    style: TextStyle(color: cs.onSurface, fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    folder == null
+                        ? '酒馆的表情图放在 expressions/<角色>/ 里，选一次整个文件夹搞定'
+                        : folder,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _displayCard(ColorScheme cs) {
+    final store = StExpressionStore.instance;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                '立绘大小',
+                style: TextStyle(color: cs.onSurface, fontSize: 13),
+              ),
+              const Spacer(),
+              Text(
+                '${store.portraitSize.round()} px',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
+          ),
+          Slider(
+            value: store.portraitSize.clamp(32.0, 160.0).toDouble(),
+            min: 32,
+            max: 160,
+            divisions: 32,
+            onChanged: (value) async {
+              await store.setPortraitSize(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '位置',
+            style: TextStyle(color: cs.onSurface, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: <Widget>[
+              for (final entry in const <String, String>{
+                'topRight': '右上',
+                'left': '左侧',
+                'bottomLeft': '左下',
+              }.entries)
+                ChoiceChip(
+                  label: Text(entry.value),
+                  selected: store.portraitPosition == entry.key,
+                  onSelected: (_) async {
+                    await store.setPortraitPosition(entry.key);
+                    if (mounted) setState(() {});
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
       ),
     );
   }

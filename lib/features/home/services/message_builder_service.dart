@@ -32,6 +32,7 @@ import '../../../core/services/chat/chat_service.dart';
 import '../../../core/services/chat/document_text_extractor.dart';
 import '../../../utils/mcp_structured_image.dart';
 import '../../../core/services/chat/prompt_transformer.dart';
+import '../../../core/services/sillytavern/st_script_engine.dart';
 import '../../../core/services/logging/context_log_models.dart';
 import '../../../core/services/memory/memory_block_builder.dart';
 import '../../../core/services/memory/memory_profile_history.dart';
@@ -323,6 +324,18 @@ class MessageBuilderService {
       conversation: promptConversation,
       conversationScoped: assistant.allowConversationPromptInjection,
     );
+    // `/sys` from the script engine: one-shot system text queued for the next
+    // request, drained here so it reaches exactly one turn.
+    final pendingSystemTexts = StScriptVariableStore.instance
+        .takePendingSystemTexts((conversation ?? promptConversation)?.id);
+    for (final text in pendingSystemTexts) {
+      if (text.trim().isEmpty) continue;
+      _appendToSystemMessage(
+        messages,
+        text,
+        source: ContextSource.systemPrompt,
+      );
+    }
     await injectWorldBookPrompts(
       messages,
       assistant.id,

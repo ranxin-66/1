@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sillytavern_core/sillytavern_core.dart';
 
 import '../../models/assistant.dart';
+import 'st_script_engine.dart';
 
 /// Drives prompt assembly for assistants imported from a SillyTavern character
 /// card, using the card's own `prompt_order` instead of Kelivo's fixed order.
@@ -65,6 +66,8 @@ class StPromptAssemblyService {
     String? personaDescription,
     /// Global preset from the shared pool, used when the card has none.
     StPreset? globalPreset,
+    /// Conversation id, so `/setvar` writes land in this chat's scope.
+    String? chatId,
   }) {
     final a = assistant;
     if (a == null) return;
@@ -132,6 +135,17 @@ class StPromptAssemblyService {
           worldInfoBefore: '',
           worldInfoAfter: injectedBlock,
           model: modelId,
+          // `/setvar` and friends write here, so a card's `{{getvar::hp}}`
+          // resolves the same way it does inside the Tavern.
+          localVariables: <String, Object?>{
+            ...StScriptVariableStore.instance.chatScope(chatId),
+            ...?_mapOf(cardJson['variables']),
+          },
+          globalVariables: <String, Object?>{
+            ...StScriptVariableStore.instance.globalVariables,
+            ...?_mapOf(cardJson['globalVariables']),
+          },
+          chatId: chatId ?? '',
           templateVariables: _mapOf(cardJson['variables']),
           templateGlobalVariables: _mapOf(cardJson['globalVariables']),
           templateMessageVariables: _messageVariablesOf(

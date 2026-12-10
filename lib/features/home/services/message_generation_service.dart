@@ -441,6 +441,7 @@ class MessageGenerationService {
       personaName: personaName,
       personaDescription: personaDescription,
       globalPreset: StPresetStore.instance.selectedPreset,
+      chatId: currentConversation?.id,
     );
 
     final mcpRouteSnapshot = await generationController.captureMcpToolRoutes(

@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/material.dart';
 import '../../../core/services/sillytavern/st_expressions.dart';
+import 'st_html_message_view.dart';
 
 import '../../../core/utils/st_message_renderer.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -3107,26 +3108,31 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     } catch (_) {
       return null;
     }
-    final path = StExpressionStore.instance.forAssistant(assistantId)[emotion.name];
+    final store = StExpressionStore.instance;
+    final path = store.forAssistant(assistantId)[emotion.name];
     if (path == null || path.isEmpty) return null;
     final file = File(path);
     if (!file.existsSync()) return null;
-    return Positioned(
-      right: 0,
-      top: -8,
-      child: IgnorePointer(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.file(
-            file,
-            width: 44,
-            height: 44,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-          ),
+    final size = store.portraitSize;
+    final portrait = IgnorePointer(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.file(
+          file,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         ),
       ),
     );
+    if (store.portraitPosition == 'left') {
+      return Positioned(left: -size * 0.12, bottom: 0, child: portrait);
+    }
+    if (store.portraitPosition == 'bottomLeft') {
+      return Positioned(left: 0, bottom: -size * 0.18, child: portrait);
+    }
+    return Positioned(right: 0, top: -size * 0.18, child: portrait);
   }
 
 
@@ -3163,8 +3169,23 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
         ? context.appColors.searchHighlight
         : Theme.of(context).colorScheme.primary.withValues(alpha: .22);
 
+    // SillyTavern draws a message as HTML: `<div>` panels, `<style>` rules and
+    // custom tags like `<start>` are markup, not text. When a body carries
+    // markup the native HTML layout takes over; plain prose keeps the Markdown
+    // pipeline, which is richer for everything a card writes as Markdown.
+    final bool stHtmlRender = context.select<SettingsProvider, bool>(
+      (s) => s.stHtmlRender,
+    );
+    final bool renderAsStHtml =
+        enableAssistantMarkdown && stHtmlRender && looksLikeStHtml(visualContent);
+
     Widget assistantContent;
-    if (enableAssistantMarkdown) {
+    if (renderAsStHtml) {
+      assistantContent = StHtmlMessageView(
+        source: visualContent,
+        baseStyle: TextStyle(fontSize: baseAssistant, height: 1.5),
+      );
+    } else if (enableAssistantMarkdown) {
       assistantContent = MarkdownWithCodeHighlight(
         text: visualContent,
         detailsStateKey: detailsStateKey,

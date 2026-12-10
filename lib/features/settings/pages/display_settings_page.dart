@@ -1716,6 +1716,16 @@ class RenderingSettingsPage extends StatelessWidget {
               _iosDivider(context),
               _iosSwitchRow(
                 context,
+                icon: Lucide.Code,
+                label: '酒馆 HTML 渲染',
+                tip: '角色卡用 HTML 写的面板、<style> 样式、<details> 折叠都按网页排布显示；关掉则原样显示标签',
+                value: sp.stHtmlRender,
+                onChanged: (v) =>
+                    context.read<SettingsProvider>().setStHtmlRender(v),
+              ),
+              _iosDivider(context),
+              _iosSwitchRow(
+                context,
                 icon: Lucide.AppWindow,
                 label: l10n.displaySettingsShowGenUiHeader,
                 tip: l10n.displaySettingsShowGenUiHeaderSubtitle,

@@ -43,6 +43,7 @@ import 'providers/google_gemini.dart';
 import 'providers/google_vertex.dart';
 import 'providers/openai_chat_completions.dart';
 import 'providers/openai_responses.dart';
+import 'providers/text_completion.dart';
 import 'providers/zhipu_layout_parsing.dart';
 import 'retry_policy.dart';
 import 'tool_call_cancellation.dart';
@@ -756,7 +757,19 @@ class ChatApiService {
           extraHeaders: extraHeaders,
         );
       } else if (kind == ProviderKind.openai) {
-        if (config.useResponseApi == true) {
+        if (config.completionApi != CompletionApi.chat) {
+          // Raw prompt-completion backends (llama.cpp / KoboldCpp / Ollama).
+          yield* sendTextCompletionStream(
+            client,
+            config,
+            modelId,
+            messages,
+            temperature: temperature,
+            topP: topP,
+            maxTokens: maxTokens,
+            stream: stream,
+          );
+        } else if (config.useResponseApi == true) {
           yield* sendOpenAIResponsesStream(
             client,
             config,
