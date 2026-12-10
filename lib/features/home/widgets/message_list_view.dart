@@ -22,6 +22,7 @@ import '../../../core/providers/message_favorites_provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 
 import '../../../core/models/chat_message.dart';
+import '../../../core/models/conversation_prompt_settings.dart';
 import '../../../core/providers/settings_provider.dart'
     show TokenFooterPlacement, TokenFooterItem;
 import '../../../core/models/message_part.dart';
@@ -2609,6 +2610,26 @@ class _MessageListViewState extends State<MessageListView> {
   }
 
   /// Build the actual ChatMessageWidget with all its properties.
+  /// In a group chat each bubble belongs to a different assistant, so the
+  /// displayed name comes from the conversation's speaker map rather than from
+  /// whichever assistant the conversation happens to point at.
+  String? _groupSpeakerName(BuildContext context, ChatMessage message) {
+    try {
+      final conversation = context.read<ChatService>().getConversation(
+        message.conversationId,
+      );
+      final extras = conversation?.extras;
+      if (extras == null) return null;
+      final raw = extras[ConversationPromptSettings.groupSpeakersKey];
+      if (raw is! Map) return null;
+      final speakerId = raw[message.id];
+      if (speakerId is! String || speakerId.isEmpty) return null;
+      return context.read<AssistantProvider>().getById(speakerId)?.name;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _buildChatMessageWidget(
     BuildContext context, {
     required ChatMessage message,
@@ -2675,7 +2696,7 @@ class _MessageListViewState extends State<MessageListView> {
       useAssistantAvatar: useAssistAvatar && message.role == 'assistant',
       useAssistantName: useAssistName && message.role == 'assistant',
       assistantName: (useAssistAvatar || useAssistName)
-          ? (assistant?.name ?? 'Assistant')
+          ? _groupSpeakerName(context, message) ?? (assistant?.name ?? 'Assistant')
           : null,
       assistantAvatar: useAssistAvatar ? (assistant?.avatar ?? '') : null,
       showUserAvatar: presentation.showUserAvatar,
