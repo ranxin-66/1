@@ -84,12 +84,20 @@ class _InstructionInjectionPageState extends State<InstructionInjectionPage> {
         id: const Uuid().v4(),
         title: title,
         prompt: prompt,
+        depth: result['depth'] as int? ?? 0,
+        role: result['role'] as String? ?? 'system',
         group: group,
       );
       await provider.add(newItem);
     } else {
       await provider.update(
-        item.copyWith(title: title, prompt: prompt, group: group),
+        item.copyWith(
+          title: title,
+          prompt: prompt,
+          group: group,
+          depth: result['depth'] as int? ?? item.depth,
+          role: result['role'] as String? ?? item.role,
+        ),
       );
     }
   }
@@ -561,6 +569,8 @@ class _InstructionInjectionEditSheetState
   late final TextEditingController _titleController;
   late final TextEditingController _groupController;
   late final TextEditingController _promptController;
+  late final TextEditingController _depthController;
+  String _role = 'system';
 
   @override
   void initState() {
@@ -568,6 +578,10 @@ class _InstructionInjectionEditSheetState
     _titleController = TextEditingController(text: widget.item?.title ?? '');
     _groupController = TextEditingController(text: widget.item?.group ?? '');
     _promptController = TextEditingController(text: widget.item?.prompt ?? '');
+    _depthController = TextEditingController(
+      text: (widget.item?.depth ?? 0).toString(),
+    );
+    _role = widget.item?.role ?? 'system';
   }
 
   @override
@@ -575,6 +589,7 @@ class _InstructionInjectionEditSheetState
     _titleController.dispose();
     _groupController.dispose();
     _promptController.dispose();
+    _depthController.dispose();
     super.dispose();
   }
 
@@ -703,6 +718,52 @@ class _InstructionInjectionEditSheetState
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 96,
+                  child: TextField(
+                    controller: _depthController,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: '深度',
+                      helperText: '0=系统提示',
+                      filled: true,
+                      fillColor: context.appColors.surfaceFill,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: cs.outlineVariant.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: cs.outlineVariant.withValues(alpha: 0.4),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SegmentedButton<String>(
+                    segments: const <ButtonSegment<String>>[
+                      ButtonSegment<String>(value: 'system', label: Text('系统')),
+                      ButtonSegment<String>(value: 'user', label: Text('用户')),
+                      ButtonSegment<String>(
+                        value: 'assistant',
+                        label: Text('角色'),
+                      ),
+                    ],
+                    selected: <String>{_role},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _role = selection.first),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -721,6 +782,9 @@ class _InstructionInjectionEditSheetState
                         'title': _titleController.text,
                         'group': _groupController.text,
                         'prompt': _promptController.text,
+                        'depth':
+                            int.tryParse(_depthController.text.trim()) ?? 0,
+                        'role': _role,
                       });
                     },
                   ),
