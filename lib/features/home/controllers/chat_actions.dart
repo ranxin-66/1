@@ -30,6 +30,7 @@ import '../../../core/database/generation_run.dart';
 import '../../../core/models/assistant.dart';
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
+import '../../../core/models/conversation_prompt_settings.dart';
 import '../../../core/models/message_part.dart';
 import '../../../utils/app_directories.dart';
 import '../../../utils/utf16_safe_cut.dart';
@@ -1499,6 +1500,40 @@ class ChatActions {
       // Continuation: stitch the new text onto the message being extended and
       // drop the bookkeeping turns, so the chat reads like SillyTavern's
       // "the same reply got longer" instead of an extra exchange.
+      // Group chat bookkeeping: remember who spoke on this message and advance
+      // the rotation, so the next send picks a different member.
+      try {
+        final conv =
+            chatService.getConversation(conversation.id) ?? conversation;
+        final groupSettings = ConversationPromptSettings.fromExtras(
+          conv.extras,
+        );
+        final speakerId = assistant?.id;
+        if (groupSettings.groupAssistantIds.length > 1 &&
+            speakerId != null) {
+          await chatService.updateConversationExtras(conversation.id, (
+            extras,
+          ) {
+            final next = Map<String, dynamic>.from(extras);
+            final speakers = <String, dynamic>{
+              ...?(next[ConversationPromptSettings.groupSpeakersKey] is Map
+                  ? Map<String, dynamic>.from(
+                      next[ConversationPromptSettings.groupSpeakersKey] as Map,
+                    )
+                  : null),
+            };
+            speakers[assistantMessage.id] = speakerId;
+            next[ConversationPromptSettings.groupSpeakersKey] = speakers;
+            next[ConversationPromptSettings.groupTurnKey] =
+                ((next[ConversationPromptSettings.groupTurnKey] as int?) ?? 0) +
+                1;
+            return next;
+          });
+        }
+      } catch (e) {
+        debugPrint('group speaker record failed: $e');
+      }
+
       if (input.isContinuation && input.continueSourceMessageId != null) {
         await _mergeContinuation(
           sourceMessageId: input.continueSourceMessageId!,
