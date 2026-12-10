@@ -58,6 +58,15 @@ class AssistantSettingsPage extends StatelessWidget {
               onTap: () => pickAndImportSillyTavern(context),
             ),
           ),
+          Tooltip(
+            message: '导出角色卡',
+            child: _TactileIconButton(
+              icon: Lucide.Download,
+              color: cs.onSurface,
+              size: 22,
+              onTap: () => exportCurrentSillyTavernCard(context),
+            ),
+          ),
           const SizedBox(width: 4),
           Tooltip(
             message: l10n.assistantSettingsAddSheetSave,
