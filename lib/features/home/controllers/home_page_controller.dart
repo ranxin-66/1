@@ -2734,6 +2734,31 @@ class HomePageController extends ChangeNotifier {
     }
   }
 
+  /// Seeds a continuation prompt for an assistant reply.
+  ///
+  /// Kelivo's send path always creates a user turn, and the provider layer has
+  /// no "assistant prefill" channel, so a真 continuation needs a change deep in
+  /// generation. Until that lands, this puts a ready-to-send continuation
+  /// instruction in the composer, focused, so one tap finishes the job.
+  Future<void> startContinueGeneration(ChatMessage message) async {
+    final ctx = _context;
+    if (!ctx.mounted) return;
+    const prompt =
+        '（接着上面这条回复继续写：不要重复已经写过的内容，直接从断点续写，保持同样的语气与格式）';
+    try {
+      await _inputController.flushMessageInput();
+    } catch (_) {}
+    if (!ctx.mounted) return;
+    _inputController.text = prompt;
+    _inputController.selection = TextSelection.collapsed(
+      offset: prompt.length,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_context.mounted) return;
+      _inputFocus.requestFocus();
+    });
+  }
+
   Future<void> startUserMessageEdit(ChatMessage message) async {
     final ctx = _context;
     if (!ctx.mounted || _mediaController.restoringDraft) return;
