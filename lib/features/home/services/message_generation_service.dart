@@ -21,6 +21,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/models/assistant.dart';
 import '../../../core/providers/user_provider.dart';
+import '../../../core/services/sillytavern/st_preset_store.dart';
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
 import '../../../core/models/message_part.dart';
@@ -422,6 +423,9 @@ class MessageGenerationService {
     String? personaName;
     String? personaDescription;
     try {
+      await StPresetStore.instance.load();
+    } catch (_) {}
+    try {
       final user = contextProvider.read<UserProvider>();
       personaName = user.effectiveUserName;
       personaDescription = user.personaDescription.isEmpty
@@ -436,6 +440,7 @@ class MessageGenerationService {
       promptTime: promptTime,
       personaName: personaName,
       personaDescription: personaDescription,
+      globalPreset: StPresetStore.instance.selectedPreset,
     );
 
     final mcpRouteSnapshot = await generationController.captureMcpToolRoutes(
