@@ -20,6 +20,7 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/models/assistant.dart';
+import '../../../core/providers/user_provider.dart';
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
 import '../../../core/models/message_part.dart';
@@ -416,12 +417,25 @@ class MessageGenerationService {
 
     // When the assistant was imported from a SillyTavern card and opted in, the
     // card's prompt_order takes over the final ordering. No-op otherwise.
+    // The selected persona overrides the card's own name/description, matching
+    // SillyTavern where the persona belongs to the user, not to the card.
+    String? personaName;
+    String? personaDescription;
+    try {
+      final user = contextProvider.read<UserProvider>();
+      personaName = user.effectiveUserName;
+      personaDescription = user.personaDescription.isEmpty
+          ? null
+          : user.personaDescription;
+    } catch (_) {}
     StPromptAssemblyService.applyIfEnabled(
       assistant: assistant,
       apiMessages: apiMessages,
       history: stHistorySnapshot,
       modelId: modelId,
       promptTime: promptTime,
+      personaName: personaName,
+      personaDescription: personaDescription,
     );
 
     final mcpRouteSnapshot = await generationController.captureMcpToolRoutes(
