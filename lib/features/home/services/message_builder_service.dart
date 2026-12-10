@@ -2596,12 +2596,23 @@ class MessageBuilderService {
           final group = byRole[role]!;
           final merged = joinContents(group);
           if (merged.isEmpty) continue;
-          final message = role == WorldBookInjectionRole.assistant
-              ? <String, dynamic>{'role': 'assistant', 'content': merged}
-              : <String, dynamic>{
-                  'role': 'user',
-                  'content': wrapSystemTag(merged),
-                };
+          // `system` entries keep their native role instead of being folded
+          // into a user turn: a @depth note meant as an instruction loses its
+          // authority when it arrives as the user's own words.
+          final message = switch (role) {
+            WorldBookInjectionRole.assistant => <String, dynamic>{
+              'role': 'assistant',
+              'content': merged,
+            },
+            WorldBookInjectionRole.system => <String, dynamic>{
+              'role': 'system',
+              'content': merged,
+            },
+            WorldBookInjectionRole.user => <String, dynamic>{
+              'role': 'user',
+              'content': wrapSystemTag(merged),
+            },
+          };
           ContextSegmentTags.replaceWithSingle(
             message,
             source: ContextSource.worldBook,
