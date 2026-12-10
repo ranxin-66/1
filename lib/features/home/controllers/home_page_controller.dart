@@ -29,6 +29,7 @@ import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
 import '../../../core/models/message_part.dart';
 import '../../../core/models/conversation.dart';
+import '../../sillytavern/widgets/st_greeting_sheet.dart';
 import '../../../core/models/reasoning_request.dart';
 import '../../../core/models/workspace_binding.dart';
 import '../../../core/providers/workspace_provider.dart';
@@ -2244,9 +2245,24 @@ class HomePageController extends ChangeNotifier {
       } catch (_) {}
     }
     if (!_context.mounted || serial != _switchSerial) return null;
+    // A card can ship several opening lines; ask which one to start from
+    // before the conversation exists, so the chat is never built twice.
+    String? pickedGreeting;
+    var greetingHandled = false;
+    try {
+      final assistant = _context.read<AssistantProvider>().currentAssistant;
+      final greetings = HomeViewModel.stGreetingsFor(assistant);
+      if (greetings.length > 1 && _context.mounted) {
+        greetingHandled = true;
+        pickedGreeting = await showStGreetingSheet(_context, greetings);
+      }
+    } catch (_) {}
+
     final conversation = await _createNewConversation(
       preserveDraft: preserveDraft,
       assistantId: assistantId,
+      greeting: pickedGreeting,
+      greetingHandled: greetingHandled,
     );
     if (conversation == null ||
         !_context.mounted ||
@@ -2275,6 +2291,8 @@ class HomePageController extends ChangeNotifier {
     bool preserveDraft = false,
     bool fresh = false,
     String? assistantId,
+    String? greeting,
+    bool greetingHandled = false,
   }) async {
     if (_composerDrafts == null) {
       _exitUserMessageEdit(clearDraft: !preserveDraft);
@@ -2284,9 +2302,17 @@ class HomePageController extends ChangeNotifier {
     final conversation = await _viewModel.createNewConversation(
       assistantId: assistantId,
       fresh: fresh,
+      greetingSeededExternally: greetingHandled,
     );
     if (conversation == null || currentConversation?.id != conversation.id) {
       return conversation;
+    }
+    if (greeting != null && greeting.trim().isNotEmpty) {
+      try {
+        await _viewModel.seedStGreeting(conversation, greeting);
+      } catch (e) {
+        debugPrint('ST greeting seed failed: $e');
+      }
     }
     if (currentConversation?.id != null &&
         currentConversation!.id != previousId) {
