@@ -239,8 +239,22 @@ class StImportCommitter {
       );
     }
 
+    // Cards imported from SillyTavern often carry their regex scripts inside
+    // `extensions.regex_scripts` (put there by the Regex extension or by
+    // 酒馆助手). Only standalone regex files used to be read, so those scripts
+    // were silently dropped and the 正则 page stayed empty.
+    final embeddedRegex = <StRegexScript>[];
+    try {
+      final raw = _cardRegexScripts(card);
+      for (final item in raw) {
+        embeddedRegex.add(StRegexScript.fromJson(item));
+      }
+    } catch (e) {
+      debugPrint('embedded regex parse failed: $e');
+    }
+
     final mappedRegex = <AssistantRegex>[];
-    for (final script in regexScripts) {
+    for (final script in <StRegexScript>[...regexScripts, ...embeddedRegex]) {
       final mapped = const StToKelivoMapper().regexFromSt(
         script,
         id: script.id,
@@ -445,6 +459,26 @@ class StImportCommitter {
         ),
       ],
     );
+  }
+
+  /// Pulls `extensions.regex_scripts` (or the 酒馆助手 `regex` alias) out of a card.
+  static List<Map<String, Object?>> _cardRegexScripts(CharaCard card) {
+    final extensions = card.extensions;
+    for (final key in const <String>[
+      'regex_scripts',
+      'regexScripts',
+      'regex',
+      'tavern_helper_regex',
+    ]) {
+      final raw = extensions[key];
+      if (raw is List) {
+        return <Map<String, Object?>>[
+          for (final item in raw)
+            if (item is Map) Map<String, Object?>.from(item),
+        ];
+      }
+    }
+    return const <Map<String, Object?>>[];
   }
 
   static Future<String> _addWorldBook(
