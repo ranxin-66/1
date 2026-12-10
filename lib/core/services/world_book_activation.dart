@@ -28,6 +28,9 @@ class WorldBookActivation {
     required List<Map<String, dynamic>> scanMessages,
     required List<Map<String, dynamic>> history,
     Map<String, dynamic> previous = const {},
+    /// Extra matching passes over the already-activated entries' text.
+    /// SillyTavern defaults to 2; 0 disables recursion.
+    int maxRecursionSteps = 2,
   }) {
     String fingerprint(Object value) =>
         sha256.convert(utf8.encode(jsonEncode(value))).toString();
@@ -96,6 +99,34 @@ class WorldBookActivation {
           }
         }
         if (active) triggered.add((entry: entry, seq: order));
+      }
+    }
+
+    // Recursion: activated entries feed their own text back into the scan, so a
+    // lorebook can chain ("the ledger" activates an entry that mentions "the
+    // keeper", which then activates). Bounded by [maxRecursionSteps].
+    if (maxRecursionSteps > 0) {
+      final activatedIds = <String>{for (final t in triggered) t.entry.id};
+      for (var round = 0; round < maxRecursionSteps; round++) {
+        final seed = triggered.map((t) => t.entry.content).join('\n');
+        if (seed.trim().isEmpty) break;
+        var added = false;
+        for (final book in books) {
+          if (!book.enabled) continue;
+          for (final entry in book.entries) {
+            if (activatedIds.contains(entry.id)) continue;
+            if (!entry.enabled || entry.content.trim().isEmpty) continue;
+            // Entries that opt out of recursion must never be pulled in by it.
+            if (entry.preventRecursion) continue;
+            if (!matches(entry, seed)) continue;
+            final key = jsonEncode([book.id, entry.id]);
+            if (!_rollProbability(entry, key, count)) continue;
+            triggered.add((entry: entry, seq: seq++));
+            activatedIds.add(entry.id);
+            added = true;
+          }
+        }
+        if (!added) break;
       }
     }
 
