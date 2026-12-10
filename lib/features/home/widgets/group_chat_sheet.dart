@@ -6,6 +6,12 @@ import '../../../core/providers/assistant_provider.dart';
 import '../../../core/services/chat/chat_service.dart';
 import '../../../icons/lucide_adapter.dart';
 
+typedef _GroupChatResult = ({
+  List<String> ids,
+  List<String> muted,
+  String order,
+});
+
 /// Picks which assistants take part in this conversation's group chat.
 ///
 /// Kelivo conversations point at exactly one assistant. A group chat keeps the
@@ -21,29 +27,44 @@ Future<void> editConversationGroupChat(
   final conversation = chat.getConversation(conversationId);
   if (conversation == null || assistants.isEmpty) return;
 
-  final current = ConversationPromptSettings.fromExtras(
-    conversation.extras,
-  ).groupAssistantIds;
+  final existing = ConversationPromptSettings.fromExtras(conversation.extras);
 
-  final picked = await showModalBottomSheet<List<String>>(
+  final result = await showModalBottomSheet<_GroupChatResult>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _GroupChatSheet(
       assistants: assistants.map((a) => (id: a.id, name: a.name)).toList(),
-      selected: current,
+      selected: existing.groupAssistantIds,
+      muted: existing.groupMutedIds,
+      order: existing.groupOrder,
     ),
   );
-  if (picked == null) return;
+  if (result == null) return;
 
   await chat.updateConversationExtras(conversationId, (extras) {
     final next = Map<String, dynamic>.from(extras);
-    if (picked.length > 1) {
-      next[ConversationPromptSettings.groupAssistantIdsKey] = picked;
+    if (result.ids.length > 1) {
+      next[ConversationPromptSettings.groupAssistantIdsKey] = result.ids;
+      final muted = result.muted
+          .where(result.ids.contains)
+          .toList(growable: false);
+      if (muted.isNotEmpty) {
+        next[ConversationPromptSettings.groupMutedKey] = muted;
+      } else {
+        next.remove(ConversationPromptSettings.groupMutedKey);
+      }
+      if (result.order != 'sequential') {
+        next[ConversationPromptSettings.groupOrderKey] = result.order;
+      } else {
+        next.remove(ConversationPromptSettings.groupOrderKey);
+      }
       // A fresh roster starts the rotation over.
       next[ConversationPromptSettings.groupTurnKey] = 0;
     } else {
       next.remove(ConversationPromptSettings.groupAssistantIdsKey);
+      next.remove(ConversationPromptSettings.groupMutedKey);
+      next.remove(ConversationPromptSettings.groupOrderKey);
       next.remove(ConversationPromptSettings.groupTurnKey);
     }
     return next;
@@ -51,10 +72,17 @@ Future<void> editConversationGroupChat(
 }
 
 class _GroupChatSheet extends StatefulWidget {
-  const _GroupChatSheet({required this.assistants, required this.selected});
+  const _GroupChatSheet({
+    required this.assistants,
+    required this.selected,
+    required this.muted,
+    required this.order,
+  });
 
   final List<({String id, String name})> assistants;
   final List<String> selected;
+  final List<String> muted;
+  final String order;
 
   @override
   State<_GroupChatSheet> createState() => _GroupChatSheetState();
@@ -62,13 +90,16 @@ class _GroupChatSheet extends StatefulWidget {
 
 class _GroupChatSheetState extends State<_GroupChatSheet> {
   late final Set<String> _picked = <String>{...widget.selected};
+  late final Set<String> _muted = <String>{...widget.muted};
+  late String _order = widget.order;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isGroup = _picked.length > 1;
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
       ),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
@@ -103,8 +134,8 @@ class _GroupChatSheetState extends State<_GroupChatSheet> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '选两个以上角色就进入群聊：每发一条，按顺序换一个角色接话。'
-                '选零个或一个则回到普通单角色聊天。',
+                '选两个以上角色进入群聊。勾「静音」的成员留在名单里但不会接话；'
+                '顺序模式决定下一句由谁来说。',
                 style: TextStyle(
                   color: cs.onSurfaceVariant,
                   fontSize: 12,
@@ -113,25 +144,75 @@ class _GroupChatSheetState extends State<_GroupChatSheet> {
               ),
             ),
           ),
+          if (isGroup)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: SegmentedButton<String>(
+                segments: const <ButtonSegment<String>>[
+                  ButtonSegment<String>(value: 'sequential', label: Text('顺序')),
+                  ButtonSegment<String>(value: 'random', label: Text('随机')),
+                ],
+                selected: <String>{_order},
+                onSelectionChanged: (selection) =>
+                    setState(() => _order = selection.first),
+              ),
+            ),
           Flexible(
             child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
               itemCount: widget.assistants.length,
               itemBuilder: (context, index) {
                 final a = widget.assistants[index];
                 final checked = _picked.contains(a.id);
-                return CheckboxListTile(
-                  value: checked,
+                final muted = _muted.contains(a.id);
+                return ListTile(
+                  leading: Checkbox(
+                    value: checked,
+                    onChanged: (value) {
+                      setState(() {
+                        if (value == true) {
+                          _picked.add(a.id);
+                        } else {
+                          _picked.remove(a.id);
+                          _muted.remove(a.id);
+                        }
+                      });
+                    },
+                  ),
                   title: Text(
                     a.name.isEmpty ? '未命名助手' : a.name,
-                    style: TextStyle(color: cs.onSurface, fontSize: 14),
+                    style: TextStyle(
+                      color: checked ? cs.onSurface : cs.onSurfaceVariant,
+                      fontSize: 14,
+                    ),
                   ),
-                  onChanged: (value) {
+                  trailing: checked
+                      ? TextButton(
+                          onPressed: () {
+                            setState(() {
+                              if (muted) {
+                                _muted.remove(a.id);
+                              } else {
+                                _muted.add(a.id);
+                              }
+                            });
+                          },
+                          child: Text(
+                            muted ? '已静音' : '静音',
+                            style: TextStyle(
+                              color: muted ? cs.error : cs.primary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () {
                     setState(() {
-                      if (value == true) {
-                        _picked.add(a.id);
-                      } else {
+                      if (checked) {
                         _picked.remove(a.id);
+                        _muted.remove(a.id);
+                      } else {
+                        _picked.add(a.id);
                       }
                     });
                   },
@@ -150,16 +231,22 @@ class _GroupChatSheetState extends State<_GroupChatSheet> {
               children: <Widget>[
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(<String>[]),
+                    onPressed: () => Navigator.of(context).pop((
+                      ids: const <String>[],
+                      muted: const <String>[],
+                      order: 'sequential',
+                    )),
                     child: const Text('关闭群聊'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => Navigator.of(context).pop(
-                      _picked.toList(growable: false),
-                    ),
+                    onPressed: () => Navigator.of(context).pop((
+                      ids: _picked.toList(growable: false),
+                      muted: _muted.toList(growable: false),
+                      order: _order,
+                    )),
                     child: const Text('保存'),
                   ),
                 ),
