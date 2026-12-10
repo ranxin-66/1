@@ -83,13 +83,30 @@ class StImportCommitter {
     var outcome = const StImportOutcome();
     const service = StImportService();
 
+    // Parse the whole batch first: the picker does not guarantee the card comes
+    // before the preset/regex files, and a preset that arrived after its card
+    // used to be dropped.
+    final plans = <StImportPlan>[
+      for (final file in files) service.plan(file.bytes, fileName: file.fileName),
+    ];
+    final batchPreset = plans
+        .where((p) => p.ok && p.kind == StArtifactKind.preset)
+        .map((p) => p.preset)
+        .whereType<StPreset>()
+        .firstOrNull;
+    final batchRegex = <StRegexScript>[
+      for (final p in plans)
+        if (p.ok && p.kind == StArtifactKind.regexScripts) ...p.regexScripts,
+    ];
+
     // Presets and regex bundles often sit next to a card; hold them until a card
     // shows up so they can ride along instead of being dropped.
     StPreset? pendingPreset;
     final pendingRegex = <StRegexScript>[];
 
-    for (final file in files) {
-      final plan = service.plan(file.bytes, fileName: file.fileName);
+    for (var i = 0; i < files.length; i++) {
+      final file = files[i];
+      final plan = plans[i];
       if (!plan.ok) {
         outcome = outcome.merge(
           StImportOutcome(skipped: <String>['${file.fileName}：${plan.error}']),
@@ -106,8 +123,8 @@ class StImportCommitter {
             assistantProvider: assistantProvider,
             worldBookProvider: worldBookProvider,
             context: context,
-            preset: pendingPreset,
-            regexScripts: pendingRegex,
+            preset: pendingPreset ?? batchPreset,
+            regexScripts: pendingRegex.isEmpty ? batchRegex : pendingRegex,
             modelProviderId: modelProviderId,
             modelId: modelId,
           );
@@ -286,6 +303,14 @@ class StImportCommitter {
       regexRules: mappedRegex,
     );
     await assistantProvider.updateAssistant(updated);
+
+    // Importing a card is the user's way of saying "play this one". Without
+    // this the app kept the previous assistant selected, so the preset and
+    // regex pages reported "this assistant has no card" right after a
+    // successful import.
+    try {
+      await assistantProvider.setCurrentAssistant(assistantId);
+    } catch (_) {}
 
     // 4. Bind the imported lorebook to this assistant.
     if (worldBookId != null) {
