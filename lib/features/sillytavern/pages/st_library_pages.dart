@@ -379,17 +379,16 @@ Future<void> _pickStFiles(
   required bool wantPreset,
 }) async {
   final provider = context.read<AssistantProvider>();
-  final assistant = provider.currentAssistant;
   final messenger = ScaffoldMessenger.of(context);
 
   void toast(String message) {
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  if (assistant == null) {
-    toast('先选择一个助手再导入');
-    return;
-  }
+  // Let the user pick the target instead of silently using whatever happens to
+  // be selected — with several assistants, "current" is rarely the intended one.
+  final assistant = await _pickTargetAssistant(context, provider);
+  if (assistant == null) return;
 
   final result = await FilePicker.platform.pickFiles(
     type: FileType.custom,
@@ -453,4 +452,115 @@ Future<void> _pickStFiles(
   if (problems.isNotEmpty) {
     toast(problems.first);
   }
+}
+
+/// Bottom sheet that asks which assistant a preset / regex bundle belongs to.
+Future<Assistant?> _pickTargetAssistant(
+  BuildContext context,
+  AssistantProvider provider,
+) {
+  final all = provider.assistants;
+  if (all.isEmpty) return Future<Assistant?>.value();
+  final current = provider.currentAssistant;
+
+  return showModalBottomSheet<Assistant>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) {
+      final cs = Theme.of(sheetContext).colorScheme;
+      final secondary = cs.onSurfaceVariant;
+      return Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.6,
+        ),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHigh,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '应用到哪个助手',
+                      style: TextStyle(
+                        color: cs.onSurface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Lucide.CircleX, size: 20),
+                    onPressed: () => Navigator.of(sheetContext).maybePop(),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                itemCount: all.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final a = all[index];
+                  final isCurrent = a.id == current?.id;
+                  final hasCard = a.stCard != null;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => Navigator.of(sheetContext).pop(a),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  a.name.isEmpty ? '未命名助手' : a.name,
+                                  style: TextStyle(
+                                    color: cs.onSurface,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  hasCard ? '已导入角色卡' : '没有角色卡（预设无法挂载）',
+                                  style: TextStyle(
+                                    color: hasCard ? secondary : cs.error,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isCurrent)
+                            Text(
+                              '当前',
+                              style: TextStyle(color: cs.primary, fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
