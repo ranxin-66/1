@@ -22,6 +22,7 @@ import 'dart:async';
 import '../../../desktop/chat_history_dialog.dart';
 import 'package:flutter/foundation.dart' show listEquals, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
@@ -119,6 +120,9 @@ typedef RevealMessageMatch =
 /// - Lifecycle (initState, dispose)
 /// - Layout selection (mobile vs tablet)
 /// - Building the UI tree
+/// Remembers which SillyTavern greeting the user picked last.
+const String _kStGreetingIndexKey = 'st_greeting_index';
+
 class HomePageController extends ChangeNotifier {
   HomePageController({
     required BuildContext context,
@@ -2254,7 +2258,27 @@ class HomePageController extends ChangeNotifier {
       final greetings = HomeViewModel.stGreetingsFor(assistant);
       if (greetings.length > 1 && _context.mounted) {
         greetingHandled = true;
-        pickedGreeting = await showStGreetingSheet(_context, greetings);
+        // Remember the last pick so reopening the sheet highlights it instead
+        // of always defaulting to the first greeting.
+        var lastIndex = 0;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          lastIndex = prefs.getInt(_kStGreetingIndexKey) ?? 0;
+        } catch (_) {}
+        pickedGreeting = await showStGreetingSheet(
+          _context,
+          greetings,
+          currentIndex: lastIndex.clamp(0, greetings.length - 1),
+        );
+        if (pickedGreeting != null) {
+          final picked = greetings.indexOf(pickedGreeting);
+          if (picked >= 0) {
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setInt(_kStGreetingIndexKey, picked);
+            } catch (_) {}
+          }
+        }
       }
     } catch (_) {}
 
