@@ -113,20 +113,6 @@ WorldBookImportResult? parseWorldBookImport(
         sticky: (entry['sticky'] as int? ?? 0).clamp(0, 10000),
         cooldown: (entry['cooldown'] as int? ?? 0).clamp(0, 10000),
         delay: (entry['delay'] as int? ?? 0).clamp(0, 10000),
-        secondaryKeywords: switch (entry['keysecondary']) {
-          final List<Object?> list => list
-              .map((e) => e.toString().trim())
-              .where((e) => e.isNotEmpty)
-              .toList(growable: false),
-          _ => const <String>[],
-        },
-        selectiveLogic: (entry['selectiveLogic'] as int? ?? 0).clamp(0, 3),
-        useProbability: (entry['useProbability'] as bool?) ?? false,
-        probability: (entry['probability'] as int? ?? 100).clamp(0, 100),
-        group: (entry['group'] as String?) ?? '',
-        groupWeight: (entry['groupWeight'] as int? ?? 100).clamp(0, 10000),
-        groupOverride: (entry['groupOverride'] as bool?) ?? false,
-        matchWholeWords: (entry['matchWholeWords'] as bool?) ?? false,
       );
       imported.add(converted);
     }
@@ -173,27 +159,22 @@ bool _hasUnsupportedRules(
   required bool constant,
 }) {
   final content = entry['content'] as String;
-  if (content.startsWith('@@') || _hasMacro(content)) {
+  // `@@` opens SillyTavern's own control directives, which have no Kelivo
+  // equivalent. Macros used to be rejected here too — they are expanded at
+  // injection time now, so only the directives remain unsupported.
+  if (content.startsWith('@@')) {
     return true;
   }
-  // ST expires timed effects at a different boundary and starts cooldown when
-  // sticky expiration is observed. Copying the numbers would change activation.
-  if ((entry['sticky'] as int? ?? 0) != 0 ||
-      (entry['cooldown'] as int? ?? 0) != 0 ||
-      (entry['delay'] as int? ?? 0) > 10000) {
+  // Absurd timer values are treated as corruption; ordinary sticky / cooldown /
+  // delay are supported by the activation engine.
+  if ((entry['delay'] as int? ?? 0) > 10000 ||
+      (entry['sticky'] as int? ?? 0) > 10000 ||
+      (entry['cooldown'] as int? ?? 0) > 10000) {
     return true;
   }
-  if (!constant &&
-      (entry['selective'] as bool? ?? true) &&
-      ((entry['keysecondary'] as List?)?.isNotEmpty ?? false)) {
-    return true;
-  }
-  if ((entry['useProbability'] as bool? ?? true) &&
-      (entry['probability'] as num? ?? 100) != 100) {
-    return true;
-  }
-  if ((entry['group'] as String? ?? '').trim().isNotEmpty ||
-      (entry['automationId'] as String? ?? '').trim().isNotEmpty ||
+  // Secondary keys, activation probability and inclusion groups are modelled
+  // now; only automation hooks and trigger lists still have nowhere to go.
+  if ((entry['automationId'] as String? ?? '').trim().isNotEmpty ||
       ((entry['triggers'] as List?)?.isNotEmpty ?? false)) {
     return true;
   }
@@ -212,7 +193,6 @@ bool _hasUnsupportedRules(
   return !constant &&
       const [
         'vectorized',
-        'matchWholeWords',
         'matchPersonaDescription',
         'matchCharacterDescription',
         'matchCharacterPersonality',
