@@ -1090,6 +1090,7 @@ class _WorldBookEntryEditSheetState extends State<_WorldBookEntryEditSheet> {
         WorldBookInjectionRole.user => l10n.worldBookInjectionRoleUser,
         WorldBookInjectionRole.assistant =>
           l10n.worldBookInjectionRoleAssistant,
+        WorldBookInjectionRole.system => '系统',
       };
     }
 
