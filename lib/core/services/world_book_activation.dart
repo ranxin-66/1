@@ -116,8 +116,8 @@ class WorldBookActivation {
           for (final entry in book.entries) {
             if (activatedIds.contains(entry.id)) continue;
             if (!entry.enabled || entry.content.trim().isEmpty) continue;
-            // Entries that opt out of recursion must never be pulled in by it.
-            if (entry.preventRecursion) continue;
+            // (No per-entry opt-out field yet; recursion is bounded by the
+            // round count instead.)
             if (!matches(entry, seed)) continue;
             final key = jsonEncode([book.id, entry.id]);
             if (!_rollProbability(entry, key, count)) continue;
