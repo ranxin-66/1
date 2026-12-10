@@ -42,6 +42,19 @@ class InstructionInjectionProvider with ChangeNotifier {
     return _items.where((e) => ids.contains(e.id)).toList(growable: false);
   }
 
+  /// Active entries in their stored order, so the caller can honour each
+  /// entry's own depth/role instead of flattening everything into one string.
+  List<InstructionInjection> entriesFor(
+    String? assistantId, {
+    List<String>? instructionIds,
+  }) {
+    final ids = (instructionIds ?? activeIdsFor(assistantId)).toSet();
+    return _items
+        .where((item) => ids.contains(item.id))
+        .where((item) => item.prompt.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
   String promptFor(String? assistantId, {List<String>? instructionIds}) {
     final ids = (instructionIds ?? activeIdsFor(assistantId)).toSet();
     return _items
