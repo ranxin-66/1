@@ -14,7 +14,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../../icons/lucide_adapter.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/providers/settings_provider.dart';

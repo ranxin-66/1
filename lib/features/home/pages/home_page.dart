@@ -6,6 +6,7 @@ import '../services/context_usage_service.dart';
 import '../../../core/database/business_preferences.dart';
 import '../../../core/database/business_repository.dart';
 import '../../../core/models/conversation.dart';
+import '../../../core/models/chat_message.dart';
 import '../../safe_launch/safe_launch.dart';
 import '../../safe_launch/safe_launch_page.dart';
 import '../../../core/providers/update_provider.dart';
