@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:sillytavern_core/sillytavern_core.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/models/assistant.dart';
@@ -116,8 +120,13 @@ class _StCharacterLibraryPageState extends State<StCharacterLibraryPage> {
           icon: Lucide.Pencil,
           label: '查看详情',
           subtitle: '${_cardGreetingLabel(card)} · ${_shortDescription(card)}',
-          onTap: () =>
-              AssistantEntryActions.openAssistantSettings(context, card.id),
+          onTap: () => _showCardDetail(card),
+        ),
+        ActionSheetItem(
+          icon: Lucide.Download,
+          label: '导出卡（PNG）',
+          subtitle: '把这张卡连同立绘写回酒馆能读的 PNG',
+          onTap: () => _exportCard(card),
         ),
         ActionSheetItem(
           icon: Lucide.Trash2,
@@ -127,6 +136,124 @@ class _StCharacterLibraryPageState extends State<StCharacterLibraryPage> {
           onTap: () => _delete(card),
         ),
       ],
+    );
+  }
+
+  /// Read-only card sheet. It keeps the card description and greeting count
+  /// that the old list tile printed, without shrinking the grid tile; the full
+  /// editor is still one tap away.
+  Future<void> _showCardDetail(Assistant card) async {
+    final cs = Theme.of(context).colorScheme;
+    final name = card.name.trim().isEmpty ? '未命名' : card.name.trim();
+    final description = _fullDescription(card);
+    final meta = '${_modelLabel(card)} · ${_cardGreetingLabel(card)}';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: cs.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        final sheetCs = Theme.of(sheetContext).colorScheme;
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: sheetCs.onSurface.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      AssistantAvatar(
+                        assistant: card,
+                        fallbackName: name,
+                        size: 48,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: sheetCs.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              meta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: sheetCs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '角色描述',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: sheetCs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.6,
+                      color: sheetCs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      AssistantEntryActions.openAssistantSettings(
+                        context,
+                        card.id,
+                      );
+                    },
+                    icon: const Icon(Lucide.Pencil, size: 16),
+                    label: const Text('打开助手设置'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -380,11 +507,15 @@ class _CardTile extends StatelessWidget {
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           // Square avatar area; the shared avatar widget draws a
-                          // circle inside it (AvatarImage always clips oval).
-                          final side = math.min(
+                          // circle inside it (AvatarImage always clips oval), so
+                          // keep a small inset to avoid flat clipped edges.
+                          final boxSize = math.min(
                             constraints.maxWidth,
                             constraints.maxHeight,
                           );
+                          final avatarSize = boxSize > 20
+                              ? boxSize - 10
+                              : boxSize;
                           return DecoratedBox(
                             decoration: BoxDecoration(
                               color: cs.primary.withValues(
@@ -395,7 +526,7 @@ class _CardTile extends StatelessWidget {
                               child: AssistantAvatar(
                                 assistant: assistant,
                                 fallbackName: name,
-                                size: side,
+                                size: avatarSize,
                               ),
                             ),
                           );
@@ -555,10 +686,10 @@ class _NoSearchResult extends StatelessWidget {
 }
 
 String _modelLabel(Assistant assistant) {
-  final model = (assistant.chatModelId ?? '').trim();
-  if (model.isNotEmpty) return model;
-  final provider = (assistant.chatModelProvider ?? '').trim();
-  if (provider.isNotEmpty) return provider;
+  final modelId = (assistant.chatModelId ?? '').trim();
+  if (modelId.isNotEmpty) return modelId;
+  final providerId = (assistant.chatModelProvider ?? '').trim();
+  if (providerId.isNotEmpty) return providerId;
   return '酒馆角色卡';
 }
 
@@ -584,14 +715,91 @@ String _cardGreetingLabel(Assistant assistant) {
   return count > 1 ? '$count 条开场白' : '单一开场白';
 }
 
-String _shortDescription(Assistant assistant) {
+String _fullDescription(Assistant assistant) {
   final card = _cardPayload(assistant);
-  final text = (card['description'] ?? assistant.systemPrompt)
-      .toString()
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  final source = text.isEmpty ? '（没有描述）' : text;
+  final text = (card['description'] ?? assistant.systemPrompt).toString().trim();
+  return text.isEmpty ? '（没有描述）' : text;
+}
+
+String _shortDescription(Assistant assistant) {
+  final source = _fullDescription(assistant).replaceAll(RegExp(r'\s+'), ' ');
   final chars = source.characters;
   if (chars.length <= 48) return source;
-  return '${chars.take(48)}…';
+  return '${chars.take(48).toString()}…';
+
+  /// Writes the card back out as a Tavern-readable PNG.
+  ///
+  /// The card JSON lives in the `chara` (V2) and `ccv3` (V3) text chunks; the
+  /// picture is the one the importer saved for the avatar. Without a picture
+  /// there is nothing to wrap, so the action explains that instead of writing a
+  /// broken file.
+  Future<void> _exportCard(Assistant card) async {
+    final payload = card.stCard;
+    if (payload == null) {
+      showAppSnackBar(context, message: '这张卡不是从酒馆导入的', type: NotificationType.info);
+      return;
+    }
+    Uint8List? baseBytes;
+    final avatar = card.avatar ?? '';
+    if (avatar.isNotEmpty && !avatar.startsWith('http') && !avatar.startsWith('data:')) {
+      final file = File(avatar);
+      if (file.existsSync()) {
+        try {
+          baseBytes = await file.readAsBytes();
+        } catch (_) {
+          baseBytes = null;
+        }
+      }
+    }
+    if (baseBytes == null) {
+      showAppSnackBar(
+        context,
+        message: '这张卡没有原始立绘（旧版导入的卡重导一次即可）',
+        type: NotificationType.warning,
+      );
+      return;
+    }
+    try {
+      final rawCard = payload['card'] is Map
+          ? Map<String, Object?>.from(payload['card'] as Map)
+          : Map<String, Object?>.from(payload);
+      final parsed = CharaCard.fromJson(rawCard);
+      final v2 = base64Encode(utf8.encode(jsonEncode(parsed.toJson())));
+      final v3 = base64Encode(
+        utf8.encode(jsonEncode(parsed.toJson(asV3: true))),
+      );
+      final bytes = writeTextChunks(
+        baseBytes,
+        <String, String>{'chara': v2, 'ccv3': v3},
+        asITXt: const <String>{'ccv3'},
+      );
+      final name = card.name.trim().isEmpty ? 'character' : card.name.trim();
+      final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final path = await FilePicker.platform.saveFile(
+        fileName: '$safe.png',
+        type: FileType.custom,
+        allowedExtensions: const <String>['png'],
+        bytes: bytes,
+      );
+      if (path == null) return;
+      // Some platforms honour `bytes`, others only return a path.
+      final target = File(path);
+      if (!target.existsSync() || target.lengthSync() != bytes.length) {
+        await target.writeAsBytes(bytes, flush: true);
+      }
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        message: '已导出 $safe.png',
+        type: NotificationType.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        message: '导出失败：$error',
+        type: NotificationType.error,
+      );
+    }
+  }
 }

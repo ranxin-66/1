@@ -13,13 +13,25 @@
 /// otherwise invisible — it just does nothing.
 library;
 
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
 import '../../../icons/lucide_adapter.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/models/chat_message.dart';
+import '../../../core/models/conversation.dart';
+import '../../../core/providers/assistant_provider.dart';
 import '../../../core/providers/settings_provider.dart';
+import '../../../core/providers/user_provider.dart';
+import '../../../core/services/chat/chat_service.dart';
+import '../../../core/services/sillytavern/st_chat_jsonl.dart';
 import '../../../core/services/sillytavern/st_script_engine.dart';
 import '../../../core/services/sillytavern/tavern_js_runtime.dart';
+import '../../../icons/lucide_adapter.dart';
+import '../../chat/widgets/message_export_sheet.dart' show saveExportTextWithPicker;
 
 class StExtensionsPage extends StatefulWidget {
   const StExtensionsPage({super.key});
@@ -73,6 +85,9 @@ class _StExtensionsPageState extends State<StExtensionsPage> {
           const SizedBox(height: 18),
           _sectionTitle(cs, '运行状态'),
           _runtimeCard(cs),
+          const SizedBox(height: 18),
+          _sectionTitle(cs, '聊天文件互操作'),
+          _chatFileCard(cs),
           const SizedBox(height: 18),
           _sectionTitle(cs, '变量'),
           _variablesCard(cs),
@@ -259,5 +274,166 @@ class _StExtensionsPageState extends State<StExtensionsPage> {
         ],
       ),
     );
+  }
+
+  Widget _chatFileCard(ColorScheme cs) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '酒馆把聊天存成 .jsonl（一行一条消息）。在这里导出，桌面酒馆能直接打开；导回来也会新建一个对话。',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.45,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _exportChatJsonl,
+                  icon: const Icon(Lucide.Download, size: 18),
+                  label: const Text('导出对话'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _importChatJsonl,
+                  icon: const Icon(Lucide.Upload, size: 18),
+                  label: const Text('导入聊天'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportChatJsonl() async {
+    final chat = context.read<ChatService>();
+    final conversations = chat.getAllConversations();
+    if (conversations.isEmpty) {
+      _toast('还没有任何对话');
+      return;
+    }
+    final picked = await showModalBottomSheet<Conversation>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: conversations.length,
+          itemBuilder: (itemCtx, index) {
+            final conversation = conversations[index];
+            return ListTile(
+              title: Text(conversation.title),
+              subtitle: Text(
+                '${conversation.messageIds.length} 条 · '
+                '${conversation.updatedAt.toLocal().toString().substring(0, 16)}',
+              ),
+              onTap: () => Navigator.of(itemCtx).pop(conversation),
+            );
+          },
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final messages = chat.getMessages(picked.id);
+    if (messages.isEmpty) {
+      _toast('这个对话还没有消息');
+      return;
+    }
+    final userProvider = context.read<UserProvider>();
+    final assistantProvider = context.read<AssistantProvider>();
+    final assistantId = picked.assistantId;
+    final assistantName =
+        (assistantId == null ? null : assistantProvider.getById(assistantId)?.name) ??
+        (assistantProvider.currentAssistant?.name ?? 'Assistant');
+    final userName = userProvider.effectiveUserName;
+
+    final lines = <StChatLine>[];
+    for (final message in messages) {
+      lines.add(
+        StChatLine(
+          name: message.role == 'user' ? userName : assistantName,
+          text: message.content,
+          isUser: message.role == 'user',
+          isSystem: message.role == 'system',
+          sentAt: message.timestamp,
+        ),
+      );
+    }
+    final content = buildStChatJsonl(
+      userName: userName,
+      characterName: assistantName,
+      lines: lines,
+    );
+    await saveExportTextWithPicker(
+      context,
+      filename: '${_safeFileName(picked.title)}.jsonl',
+      content: content,
+      allowedExtensions: const ['jsonl', 'json'],
+    );
+  }
+
+  Future<void> _importChatJsonl() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jsonl', 'json'],
+      withData: false,
+    );
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.first.path;
+    if (path == null) return;
+    String source;
+    try {
+      source = await File(path).readAsString();
+    } catch (error) {
+      _toast('读取失败：$error');
+      return;
+    }
+    final parsed = parseStChatJsonl(source);
+    if (!parsed.ok) {
+      _toast(parsed.error ?? '文件格式不对');
+      return;
+    }
+    final chat = context.read<ChatService>();
+    final title = parsed.characterName.trim().isEmpty
+        ? '酒馆聊天 ${DateTime.now().toString().substring(0, 16)}'
+        : parsed.characterName.trim();
+    final conversation = await chat.createConversation(title: title);
+    for (final line in parsed.lines) {
+      await chat.addMessage(
+        conversationId: conversation.id,
+        role: line.role,
+        content: line.text,
+      );
+    }
+    if (!mounted) return;
+    _toast('已导入 ${parsed.lines.length} 条消息');
+  }
+
+  static String _safeFileName(String title) {
+    final cleaned = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    if (cleaned.isEmpty) return 'tavern-chat';
+    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }
