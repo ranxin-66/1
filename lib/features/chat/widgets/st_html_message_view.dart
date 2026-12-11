@@ -378,6 +378,14 @@ double? _sizeOrNull(String? raw, {double? relativeTo}) {
   }
 }
 
+/// Like [_sizeOrNull] but ignores percentage values.
+double? _absoluteSize(String? raw) {
+  if (raw == null || raw.contains('%') || raw.toLowerCase().contains('auto')) {
+    return null;
+  }
+  return _sizeOrNull(raw);
+}
+
 EdgeInsets? _edgeInsets(String? raw, {double? base}) {
   if (raw == null) return null;
   final parts = raw
@@ -579,10 +587,12 @@ class _BoxStyle {
           ? null
           : BorderRadius.circular(radiusValue.clamp(0, 64)),
       align: _textAlignOrNull(declarations['text-align']),
-      width: _sizeOrNull(declarations['width'], relativeTo: baseFontSize),
-      minHeight: _sizeOrNull(
+      // A percentage width/height refers to the bubble we do not measure here;
+      // honouring it against the font size would shrink the panel to a few
+      // pixels, so only absolute units are applied.
+      width: _absoluteSize(declarations['width']),
+      minHeight: _absoluteSize(
         declarations['min-height'] ?? declarations['height'],
-        relativeTo: baseFontSize,
       ),
     );
   }
