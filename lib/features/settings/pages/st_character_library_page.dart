@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -401,6 +402,82 @@ class _StCharacterLibraryPageState extends State<StCharacterLibraryPage> {
       ),
     );
   }
+  /// Writes the card back out as a Tavern-readable PNG.
+  ///
+  /// The card JSON lives in the `chara` (V2) and `ccv3` (V3) text chunks; the
+  /// picture is the one the importer saved for the avatar. Without a picture
+  /// there is nothing to wrap, so the action explains that instead of writing a
+  /// broken file.
+  Future<void> _exportCard(Assistant card) async {
+    final payload = card.stCard;
+    if (payload == null) {
+      showAppSnackBar(context, message: '这张卡不是从酒馆导入的', type: NotificationType.info);
+      return;
+    }
+    Uint8List? baseBytes;
+    final avatar = card.avatar ?? '';
+    if (avatar.isNotEmpty && !avatar.startsWith('http') && !avatar.startsWith('data:')) {
+      final file = File(avatar);
+      if (file.existsSync()) {
+        try {
+          baseBytes = await file.readAsBytes();
+        } catch (_) {
+          baseBytes = null;
+        }
+      }
+    }
+    if (baseBytes == null) {
+      showAppSnackBar(
+        context,
+        message: '这张卡没有原始立绘（旧版导入的卡重导一次即可）',
+        type: NotificationType.warning,
+      );
+      return;
+    }
+    try {
+      final rawCard = payload['card'] is Map
+          ? Map<String, Object?>.from(payload['card'] as Map)
+          : Map<String, Object?>.from(payload);
+      final parsed = CharaCard.fromJson(rawCard);
+      final v2 = base64Encode(utf8.encode(jsonEncode(parsed.toJson())));
+      final v3 = base64Encode(
+        utf8.encode(jsonEncode(parsed.toJson(asV3: true))),
+      );
+      final bytes = writeTextChunks(
+        baseBytes,
+        <String, String>{'chara': v2, 'ccv3': v3},
+        asITXt: const <String>{'ccv3'},
+      );
+      final name = card.name.trim().isEmpty ? 'character' : card.name.trim();
+      final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final path = await FilePicker.platform.saveFile(
+        fileName: '$safe.png',
+        type: FileType.custom,
+        allowedExtensions: const <String>['png'],
+        bytes: bytes,
+      );
+      if (path == null) return;
+      // Some platforms honour `bytes`, others only return a path.
+      final target = File(path);
+      if (!target.existsSync() || target.lengthSync() != bytes.length) {
+        await target.writeAsBytes(bytes, flush: true);
+      }
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        message: '已导出 $safe.png',
+        type: NotificationType.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        message: '导出失败：$error',
+        type: NotificationType.error,
+      );
+    }
+  }
+
 }
 
 /// 最新 / 名称 switch that sits next to the search field.
@@ -726,80 +803,4 @@ String _shortDescription(Assistant assistant) {
   final chars = source.characters;
   if (chars.length <= 48) return source;
   return '${chars.take(48).toString()}…';
-
-  /// Writes the card back out as a Tavern-readable PNG.
-  ///
-  /// The card JSON lives in the `chara` (V2) and `ccv3` (V3) text chunks; the
-  /// picture is the one the importer saved for the avatar. Without a picture
-  /// there is nothing to wrap, so the action explains that instead of writing a
-  /// broken file.
-  Future<void> _exportCard(Assistant card) async {
-    final payload = card.stCard;
-    if (payload == null) {
-      showAppSnackBar(context, message: '这张卡不是从酒馆导入的', type: NotificationType.info);
-      return;
-    }
-    Uint8List? baseBytes;
-    final avatar = card.avatar ?? '';
-    if (avatar.isNotEmpty && !avatar.startsWith('http') && !avatar.startsWith('data:')) {
-      final file = File(avatar);
-      if (file.existsSync()) {
-        try {
-          baseBytes = await file.readAsBytes();
-        } catch (_) {
-          baseBytes = null;
-        }
-      }
-    }
-    if (baseBytes == null) {
-      showAppSnackBar(
-        context,
-        message: '这张卡没有原始立绘（旧版导入的卡重导一次即可）',
-        type: NotificationType.warning,
-      );
-      return;
-    }
-    try {
-      final rawCard = payload['card'] is Map
-          ? Map<String, Object?>.from(payload['card'] as Map)
-          : Map<String, Object?>.from(payload);
-      final parsed = CharaCard.fromJson(rawCard);
-      final v2 = base64Encode(utf8.encode(jsonEncode(parsed.toJson())));
-      final v3 = base64Encode(
-        utf8.encode(jsonEncode(parsed.toJson(asV3: true))),
-      );
-      final bytes = writeTextChunks(
-        baseBytes,
-        <String, String>{'chara': v2, 'ccv3': v3},
-        asITXt: const <String>{'ccv3'},
-      );
-      final name = card.name.trim().isEmpty ? 'character' : card.name.trim();
-      final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
-        fileName: '$safe.png',
-        type: FileType.custom,
-        allowedExtensions: const <String>['png'],
-        bytes: bytes,
-      );
-      if (path == null) return;
-      // Some platforms honour `bytes`, others only return a path.
-      final target = File(path);
-      if (!target.existsSync() || target.lengthSync() != bytes.length) {
-        await target.writeAsBytes(bytes, flush: true);
-      }
-      if (!mounted) return;
-      showAppSnackBar(
-        context,
-        message: '已导出 $safe.png',
-        type: NotificationType.success,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      showAppSnackBar(
-        context,
-        message: '导出失败：$error',
-        type: NotificationType.error,
-      );
-    }
-  }
 }
