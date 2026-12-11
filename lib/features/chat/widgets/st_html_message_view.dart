@@ -728,7 +728,7 @@ class _StHtmlMessageViewState extends State<StHtmlMessageView> {
       // out) must not become an empty bubble: show the text the parser can see,
       // and the raw source when even that is empty. Silently rendering nothing
       // is indistinguishable from a broken reply.
-      final visible = parsed.fragment.text.trim();
+      final visible = (parsed.fragment.text ?? '').trim();
       return Text(
         visible.isEmpty ? widget.source.trim() : visible,
         style: widget.baseStyle,
