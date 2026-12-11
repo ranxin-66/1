@@ -1685,6 +1685,49 @@ class RenderingSettingsPage extends StatelessWidget {
                     .setUseLegacyDetailsBlockStyle(value),
               ),
               _iosDivider(context),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Lucide.MessageSquare,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text('对话样式', style: TextStyle(fontSize: 15)),
+                    ),
+                    ChoiceChip(
+                      label: const Text('气泡'),
+                      selected: sp.chatSkin == ChatSkin.kelivo,
+                      onSelected: (_) => context
+                          .read<SettingsProvider>()
+                          .setChatSkin(ChatSkin.kelivo),
+                    ),
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      label: const Text('酒馆'),
+                      selected: sp.chatSkin == ChatSkin.tavern,
+                      onSelected: (_) => context
+                          .read<SettingsProvider>()
+                          .setChatSkin(ChatSkin.tavern),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(40, 0, 12, 8),
+                child: Text(
+                  '气泡＝Kelivo 原样（圆角气泡、用户在右侧）；酒馆＝SillyTavern 排法（头像在左、名字在上、无气泡、整行铺开）。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              _iosDivider(context),
               _iosSwitchRow(
                 context,
                 icon: Lucide.TextSelect,

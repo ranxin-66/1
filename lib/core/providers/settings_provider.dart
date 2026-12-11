@@ -381,6 +381,9 @@ class SettingsProvider extends ChangeNotifier {
   /// message body that carries markup is laid out natively instead of being
   /// shown as literal tags.
   static const String _stHtmlRenderKey = 'display_st_html_render_enabled';
+
+  /// Conversation skin: Kelivo bubbles (default) or the Tavern layout.
+  static const String _chatSkinKey = 'display_chat_skin_v1';
   static const String _displayShowChatListDateKey =
       'display_show_chat_list_date_v1';
   static const String _imageCropperEnabledKey = 'image_cropper_enabled_v1';
@@ -1441,6 +1444,10 @@ class SettingsProvider extends ChangeNotifier {
     _enableAssistantMarkdown =
         prefs.getBool(_displayEnableAssistantMarkdownKey) ?? true;
     _stHtmlRender = prefs.getBool(_stHtmlRenderKey) ?? true;
+    _chatSkin = switch (prefs.getString(_chatSkinKey)) {
+      'tavern' => ChatSkin.tavern,
+      _ => ChatSkin.kelivo,
+    };
     _showChatListDate = prefs.getBool(_displayShowChatListDateKey) ?? false;
     _imageCropperEnabled = prefs.getBool(_imageCropperEnabledKey) ?? false;
     _imageUploadQuality = switch (prefs.getString(_imageUploadQualityKey)) {
@@ -6529,6 +6536,16 @@ Requirements:
     await _preferences.setBool(_stHtmlRenderKey, v);
   }
 
+  // Conversation skin (Kelivo bubbles vs Tavern layout)
+  ChatSkin _chatSkin = ChatSkin.kelivo;
+  ChatSkin get chatSkin => _chatSkin;
+  Future<void> setChatSkin(ChatSkin v) async {
+    if (_chatSkin == v) return;
+    _chatSkin = v;
+    notifyListeners();
+    await _preferences.setString(_chatSkinKey, v.name);
+  }
+
   // Display: show chat list date
   bool _showChatListDate = false;
   bool get showChatListDate => _showChatListDate;
@@ -7473,6 +7490,7 @@ Requirements:
     copy._enableReasoningMarkdown = _enableReasoningMarkdown;
     copy._enableAssistantMarkdown = _enableAssistantMarkdown;
     copy._stHtmlRender = _stHtmlRender;
+    copy._chatSkin = _chatSkin;
     copy._showGenUiHeader = _showGenUiHeader;
     copy._showChatListDate = _showChatListDate;
     copy._autoCollapseCodeBlock = _autoCollapseCodeBlock;
@@ -7733,6 +7751,15 @@ enum CompletionApi { chat, completionsSse, koboldGenerate, ollamaGenerate }
 
 // Background rendering mode for chat message bubbles
 enum ChatMessageBackgroundStyle { defaultStyle, frosted, solid }
+
+/// Which visual language the conversation uses.
+///
+/// [kelivo] is the app's own look: rounded bubbles, right-aligned user turns.
+/// [tavern] drops the bubbles and lays every turn out the way SillyTavern does
+/// — avatar on the left, name and timestamp above, text straight on the
+/// background, both speakers aligned left — while keeping Kelivo's palette,
+/// toolbar and everything else.
+enum ChatSkin { kelivo, tavern }
 
 class ProviderConfig {
   final String id;

@@ -2180,6 +2180,10 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   Widget _buildUserMessage() {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tavernSkin = context.select<SettingsProvider, ChatSkin>(
+          (s) => s.chatSkin,
+        ) ==
+        ChatSkin.tavern;
     final userName = context.select<UserProvider, String>((u) => u.name);
     final userAvatarType = context.select<UserProvider, String?>(
       (u) => u.avatarType,
@@ -2232,7 +2236,7 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
       context,
       parts: widget.message.parts,
       isDark: isDark,
-      alignEnd: true,
+      alignEnd: !tavernSkin,
     );
     final textBubble = visualText.isNotEmpty || uiContent.hasContext
         ? Container(
@@ -2260,16 +2264,28 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        crossAxisAlignment: tavernSkin
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
         children: [
-          // Header: User info and avatar
+          // Header: User info and avatar. SillyTavern puts every speaker's avatar
+          // on the left with the name beside it; Kelivo keeps the user on the
+          // right with the avatar outermost.
           Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+            mainAxisAlignment: tavernSkin
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.end,
             children: [
+              if (widget.showUserAvatar && tavernSkin) ...[
+                _buildUserAvatar(userAvatarType, userAvatarValue, cs),
+                const SizedBox(width: 8),
+              ],
               if (userMessageSettings.showName ||
                   userMessageSettings.showTimestamp)
                 Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: tavernSkin
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.end,
                   children: [
                     if (userMessageSettings.showName)
                       Text(
@@ -2293,7 +2309,7 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                       ),
                   ],
                 ),
-              if (widget.showUserAvatar) ...[
+              if (widget.showUserAvatar && !tavernSkin) ...[
                 const SizedBox(width: 8),
                 // User avatar
                 _buildUserAvatar(userAvatarType, userAvatarValue, cs),
@@ -2323,11 +2339,18 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
             child: Container(
               key: _userBubbleKey,
               constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * 0.75,
+                // Tavern skin runs the full width, like a Tavern turn; the
+                // bubble skin keeps the 75% cap that makes the two sides tell
+                // apart at a glance.
+                maxWidth: tavernSkin
+                    ? MediaQuery.sizeOf(context).width
+                    : MediaQuery.sizeOf(context).width * 0.75,
               ),
               child: Column(
                 key: ValueKey('user-message-content:${widget.message.id}'),
-                crossAxisAlignment: CrossAxisAlignment.end,
+                crossAxisAlignment: tavernSkin
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.end,
                 children: [
                   if (mediaPreview != null) mediaPreview,
                   if (mediaPreview != null && textBubble != null)
@@ -3040,6 +3063,19 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   }) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Tavern skin: SillyTavern lays the text straight on the chat background, so
+    // neither side gets a bubble, a background or inner padding. Everything else
+    // (palette, toolbar, tool cards) stays Kelivo's.
+    final tavernSkin = context.select<SettingsProvider, ChatSkin>(
+          (s) => s.chatSkin,
+        ) ==
+        ChatSkin.tavern;
+    if (tavernSkin) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: child,
+      );
+    }
     BorderRadius radius = BorderRadius.circular(16);
     final showBubble =
         isUser ||
@@ -3271,7 +3307,14 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     final fitContent = context.select<SettingsProvider, bool>(
       (s) => s.assistantBubbleFitContent,
     );
-    if (!fitContent) return SizedBox(width: double.infinity, child: child);
+    // A Tavern turn always spans the column, whatever the bubble setting says.
+    final tavernSkin = context.select<SettingsProvider, ChatSkin>(
+          (s) => s.chatSkin,
+        ) ==
+        ChatSkin.tavern;
+    if (tavernSkin || !fitContent) {
+      return SizedBox(width: double.infinity, child: child);
+    }
     return Align(alignment: Alignment.centerLeft, child: child);
   }
 
