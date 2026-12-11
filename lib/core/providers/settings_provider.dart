@@ -384,6 +384,13 @@ class SettingsProvider extends ChangeNotifier {
 
   /// Conversation skin: Kelivo bubbles (default) or the Tavern layout.
   static const String _chatSkinKey = 'display_chat_skin_v1';
+
+  /// 提示词模版 (ST-Prompt-Template): EJS blocks are evaluated at display time
+  /// and inside the prompt pipeline.
+  static const String _stPromptTemplateKey = 'st_prompt_template_enabled_v1';
+
+  /// 酒馆助手 (JS-Slash-Runner): card scripts run in the sandboxed JS runtime.
+  static const String _stTavernHelperKey = 'st_tavern_helper_enabled_v1';
   static const String _displayShowChatListDateKey =
       'display_show_chat_list_date_v1';
   static const String _imageCropperEnabledKey = 'image_cropper_enabled_v1';
@@ -1444,6 +1451,8 @@ class SettingsProvider extends ChangeNotifier {
     _enableAssistantMarkdown =
         prefs.getBool(_displayEnableAssistantMarkdownKey) ?? true;
     _stHtmlRender = prefs.getBool(_stHtmlRenderKey) ?? true;
+    _stPromptTemplateEnabled = prefs.getBool(_stPromptTemplateKey) ?? true;
+    _stTavernHelperEnabled = prefs.getBool(_stTavernHelperKey) ?? true;
     _chatSkin = switch (prefs.getString(_chatSkinKey)) {
       'tavern' => ChatSkin.tavern,
       _ => ChatSkin.kelivo,
@@ -6536,6 +6545,25 @@ Requirements:
     await _preferences.setBool(_stHtmlRenderKey, v);
   }
 
+  // 酒馆扩展：提示词模版 / 酒馆助手
+  bool _stPromptTemplateEnabled = true;
+  bool get stPromptTemplateEnabled => _stPromptTemplateEnabled;
+  Future<void> setStPromptTemplateEnabled(bool v) async {
+    if (_stPromptTemplateEnabled == v) return;
+    _stPromptTemplateEnabled = v;
+    notifyListeners();
+    await _preferences.setBool(_stPromptTemplateKey, v);
+  }
+
+  bool _stTavernHelperEnabled = true;
+  bool get stTavernHelperEnabled => _stTavernHelperEnabled;
+  Future<void> setStTavernHelperEnabled(bool v) async {
+    if (_stTavernHelperEnabled == v) return;
+    _stTavernHelperEnabled = v;
+    notifyListeners();
+    await _preferences.setBool(_stTavernHelperKey, v);
+  }
+
   // Conversation skin (Kelivo bubbles vs Tavern layout)
   ChatSkin _chatSkin = ChatSkin.kelivo;
   ChatSkin get chatSkin => _chatSkin;
@@ -7491,6 +7519,8 @@ Requirements:
     copy._enableAssistantMarkdown = _enableAssistantMarkdown;
     copy._stHtmlRender = _stHtmlRender;
     copy._chatSkin = _chatSkin;
+    copy._stPromptTemplateEnabled = _stPromptTemplateEnabled;
+    copy._stTavernHelperEnabled = _stTavernHelperEnabled;
     copy._showGenUiHeader = _showGenUiHeader;
     copy._showChatListDate = _showChatListDate;
     copy._autoCollapseCodeBlock = _autoCollapseCodeBlock;

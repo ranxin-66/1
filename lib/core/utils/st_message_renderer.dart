@@ -28,12 +28,13 @@ String renderStDisplayText(
   Map<String, Object?>? variables,
   Map<String, Object?>? globalVariables,
   DateTime? now,
+  bool renderTemplates = true,
 }) {
   if (text.isEmpty) return text;
   var result = text;
 
-  // 提示词模板: EJS first, matching the pipeline's order.
-  if (result.contains('<%')) {
+  // 提示词模板 (ST-Prompt-Template): EJS first, matching the pipeline's order.
+  if (renderTemplates && result.contains('<%')) {
     try {
       result = stc.renderTemplate(
         result,

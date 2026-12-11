@@ -1,6 +1,7 @@
 import '../../../core/services/chat/context_compression_service.dart';
 import '../services/composer_document_route.dart';
 import 'package:Kelivo/features/chat/utils/prompt_injection_selection.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -31,6 +32,7 @@ import '../../../theme/design_tokens.dart';
 import 'chat_input_bar.dart';
 import 'model_icon.dart';
 import '../../chat/widgets/context_operations_panel.dart';
+import '../../chat/widgets/st_quick_reply_bar.dart';
 
 /// Callback for checking if a model supports tool calling.
 typedef IsToolModelCallback = bool Function(String providerKey, String modelId);
@@ -316,6 +318,11 @@ class ChatInputSection extends StatelessWidget {
     );
 
     final showTask = conversationId != null && onContextOperations != null;
+    // The composer refuses every send while a queued message waits or the draft
+    // store is restoring (ChatInputBar._composerLocked). Mirror that here so the
+    // quick reply strip never floats above a composer that cannot accept input.
+    final composerLocked = hasQueuedInput || mediaController.restoringDraft;
+    final showQuickReplies = onSend != null && !composerLocked;
     return Column(
       key: inputBarKey,
       mainAxisSize: MainAxisSize.min,
@@ -338,9 +345,38 @@ class ChatInputSection extends StatelessWidget {
               onTap: () => WorkspaceNavigation.openEnvironmentPage(context),
             ),
           ),
+        if (showQuickReplies)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm,
+              AppSpacing.xxs,
+              AppSpacing.sm,
+              0,
+            ),
+            child: StQuickReplyBar(onPick: _handleQuickReply),
+          ),
         Flexible(child: bar),
       ],
     );
+  }
+
+  /// Routes a quick reply through the composer's own paths instead of a new
+  /// one: slash commands are submitted exactly like the send button does
+  /// ([onSend] receives the same [ChatInputData] the composer would build), and
+  /// plain text is inserted into the live draft so the user still presses send.
+  void _handleQuickReply(String text) {
+    final value = text.trim();
+    if (value.isEmpty) return;
+    if (value.startsWith('/')) {
+      final send = onSend;
+      if (send == null) return;
+      final input = mediaController.snapshotInput(value);
+      if (input.isEmpty) return;
+      unawaited(send(input));
+      return;
+    }
+    mediaController.insertText(value);
+    inputFocus.requestFocus();
   }
 
   bool _isPromptSelectionActive(

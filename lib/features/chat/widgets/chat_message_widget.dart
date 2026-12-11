@@ -17,6 +17,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/material.dart';
 import '../../../core/services/sillytavern/st_expressions.dart';
+import '../../../core/services/sillytavern/tavern_js_runtime.dart';
+import '../../../core/services/sillytavern/st_script_engine.dart';
 import 'st_html_message_view.dart';
 
 import '../../../core/utils/st_message_renderer.dart';
@@ -3110,6 +3112,15 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   /// 提示词模板 extensions do in SillyTavern. Cached per message revision so a
   /// rebuild does not re-run the engine on every frame.
   String _stRenderedText(BuildContext context, String raw) {
+    final tavernHelper = context.select<SettingsProvider, bool>(
+      (s) => s.stTavernHelperEnabled,
+    );
+    final promptTemplate = context.select<SettingsProvider, bool>(
+      (s) => s.stPromptTemplateEnabled,
+    );
+    if (tavernHelper && raw.contains('<script')) {
+      _scheduleTavernScripts(context, raw);
+    }
     if (!needsStDisplayRendering(raw)) return raw;
     final cacheKey = '${widget.message.id}:${raw.length}:${raw.hashCode}';
     final cached = _stRenderCache[cacheKey];
@@ -3122,6 +3133,11 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
       raw,
       charName: widget.assistantName ?? '',
       userName: userName,
+      variables: StScriptVariableStore.instance.chatScope(
+        widget.message.conversationId,
+      ),
+      globalVariables: StScriptVariableStore.instance.globalVariables,
+      renderTemplates: promptTemplate,
     );
     if (_stRenderCache.length > 64) _stRenderCache.clear();
     _stRenderCache[cacheKey] = rendered;
@@ -3129,6 +3145,30 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   }
 
   final Map<String, String> _stRenderCache = <String, String>{};
+
+  /// Cards whose scripts were already handed to the runtime.
+  final Set<String> _tavernScriptsQueued = <String>{};
+
+  /// 酒馆助手 cards put logic in `<script>`: hand those to the JS runtime once
+  /// the frame is done, so a slow script can never block the message list.
+  void _scheduleTavernScripts(BuildContext context, String raw) {
+    final messageId = widget.message.id;
+    if (!_tavernScriptsQueued.add(messageId)) return;
+    var userName = '';
+    try {
+      userName = context.read<UserProvider>().effectiveUserName;
+    } catch (_) {}
+    final charName = widget.assistantName ?? '';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      TavernJsRuntime.instance.runMessageScripts(
+        messageId: messageId,
+        source: raw,
+        chatId: widget.message.conversationId,
+        charName: charName,
+        userName: userName,
+      );
+    });
+  }
 
   /// Portrait for the emotion the reply conveys, if this assistant has one.
   ///

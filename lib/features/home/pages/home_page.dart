@@ -57,6 +57,8 @@ import '../../../core/providers/message_favorites_provider.dart';
 import '../../../theme/app_font_weights.dart';
 import '../../../theme/design_tokens.dart';
 import '../../../core/providers/settings_provider.dart';
+import '../../../core/services/sillytavern/tavern_js_runtime.dart';
+import '../../chat/widgets/tavern_js_host.dart';
 import '../../../core/services/model_spec/model_spec_resolver.dart';
 import '../../../core/services/api/response_speed.dart';
 import '../../../core/providers/assistant_provider.dart';
@@ -1145,7 +1147,25 @@ class _HomePageState extends State<HomePage>
             navigation: _controller.uiSearchNavigation,
             child: QuoteInteractionScope(
               controller: _quoteInteractions,
-              child: _buildPage(context),
+              // 酒馆助手 scripts write variables that the message renderer
+              // expands as `{{getvar::…}}`, so a runtime bump rebuilds the page
+              // and the panel catches up without leaving the chat.
+              child: ValueListenableBuilder<int>(
+                valueListenable: TavernJsRuntime.instance.revision,
+                builder: (context, revision, _) {
+                  return Stack(
+                    children: <Widget>[
+                      _buildPage(context),
+                      if (context.watch<SettingsProvider>().stTavernHelperEnabled)
+                        const Positioned(
+                          left: 0,
+                          bottom: 0,
+                          child: TavernJsHost(),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -1374,7 +1394,7 @@ class _HomePageState extends State<HomePage>
                 onToggleSelectAll: _controller.toggleSelectAll,
                 onInvertSelection: _controller.invertSelection,
               )
-            : null,
+            : _tavernAppBarOverride(context),
         body: creation
             ? MediaCreationPage(
                 onOpenDrawer: () => _drawerController.open(),
@@ -1385,6 +1405,122 @@ class _HomePageState extends State<HomePage>
                 _wrapWithDropTarget(_buildMobileBody(context, cs)),
               ),
       ),
+    );
+  }
+
+  /// SillyTavern-style top bar: avatar, character name, and the three actions a
+  /// Tavern user reaches for most (继续 / 重写 / 停止). Only used by the 酒馆 skin;
+  /// the bubble skin keeps Kelivo's own app bar.
+  PreferredSizeWidget? _tavernAppBarOverride(BuildContext context) {
+    final settings = context.watch<SettingsProvider>();
+    if (settings.chatSkin != ChatSkin.tavern) return null;
+    final cs = Theme.of(context).colorScheme;
+    final assistant = context.watch<AssistantProvider>().currentAssistant;
+    final messages = _controller.messages;
+    ChatMessage? lastAssistant;
+    for (final message in messages.reversed) {
+      if (message.role == 'assistant' && !message.isStreaming) {
+        lastAssistant = message;
+        break;
+      }
+    }
+    final generating = messages.any((m) => m.isStreaming);
+    final name = (assistant?.name.trim().isNotEmpty ?? false)
+        ? assistant!.name.trim()
+        : 'Assistant';
+    final initial = name.isEmpty ? 'A' : name.substring(0, 1);
+    final modelLabel = lastAssistant?.modelId ?? '';
+    final subtitle = generating
+        ? '正在生成…'
+        : (modelLabel.isEmpty ? '酒馆对话' : modelLabel);
+
+    return AppBar(
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      backgroundColor: Colors.transparent,
+      leading: IconButton(
+        icon: const Icon(Lucide.Menu),
+        onPressed: () {
+          unawaited(_drawerController.open());
+        },
+      ),
+      titleSpacing: 0,
+      title: Row(
+        children: <Widget>[
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.15),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initial,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: cs.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        if (generating)
+          IconButton(
+            tooltip: '停止',
+            icon: const Icon(Lucide.Square),
+            onPressed: _controller.cancelStreaming,
+          )
+        else ...[
+          IconButton(
+            tooltip: '继续',
+            icon: const Icon(Lucide.CornerDownLeft),
+            onPressed: lastAssistant == null
+                ? null
+                : () => unawaited(
+                    _controller.startContinueGeneration(lastAssistant!),
+                  ),
+          ),
+          IconButton(
+            tooltip: '重写',
+            icon: const Icon(Lucide.RefreshCw),
+            onPressed: lastAssistant == null
+                ? null
+                : () => unawaited(
+                    _controller.regenerateAtMessage(lastAssistant!),
+                  ),
+          ),
+        ],
+        IconButton(
+          tooltip: '模型',
+          icon: const Icon(Lucide.Bot),
+          onPressed: () => showModelSelectSheet(context, controller: _controller),
+        ),
+        const SizedBox(width: 4),
+      ],
     );
   }
 

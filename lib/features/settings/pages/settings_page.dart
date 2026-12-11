@@ -6,6 +6,7 @@ import '../../scheduled_tasks/pages/scheduled_tasks_page.dart';
 import 'package:flutter/material.dart';
 
 import '../../sillytavern/pages/st_library_pages.dart';
+import '../../sillytavern/pages/st_extensions_page.dart';
 import 'personas_page.dart';
 import 'st_character_library_page.dart';
 import '../../../l10n/app_localizations.dart';
@@ -251,6 +252,19 @@ class SettingsPage extends StatelessWidget {
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => const StCharacterLibraryPage(),
+                    ),
+                  );
+                },
+              ),
+              _iosDivider(context),
+              _iosNavRow(
+                context,
+                icon: Lucide.Puzzle,
+                label: '酒馆扩展',
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const StExtensionsPage(),
                     ),
                   );
                 },
