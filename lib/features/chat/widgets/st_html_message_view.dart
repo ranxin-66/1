@@ -1232,11 +1232,36 @@ class _Builder {
       children = <Widget>[Text(plain, style: style, textAlign: childCtx.align)];
     }
 
-    Widget content = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
-    );
+    // `display:flex` rows are how card authors build stat panels; a Wrap keeps
+    // them side by side without ever overflowing the bubble.
+    final displayValue = (declarations['display'] ?? '').toLowerCase();
+    final flexDirection = (declarations['flex-direction'] ?? 'row').toLowerCase();
+    final isFlex = displayValue.contains('flex') || displayValue.contains('grid');
+    final gap = _sizeOrNull(declarations['gap'], relativeTo: baseFontSize);
+
+    Widget content;
+    if (isFlex && flexDirection != 'column' && children.length > 1) {
+      final justify = (declarations['justify-content'] ?? '').toLowerCase();
+      content = Wrap(
+        spacing: gap ?? 6,
+        runSpacing: gap ?? 6,
+        alignment: justify.contains('center')
+            ? WrapAlignment.center
+            : (justify.contains('end') || justify.contains('right')
+                  ? WrapAlignment.end
+                  : (justify.contains('space-between')
+                        ? WrapAlignment.spaceBetween
+                        : WrapAlignment.start)),
+        crossAxisAlignment: WrapCrossAlignment.start,
+        children: children,
+      );
+    } else {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      );
+    }
 
     final box = _BoxStyle.resolve(
       declarations,
