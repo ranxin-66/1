@@ -40,6 +40,7 @@ class StImportPlan {
     this.tavernHelperVariables,
     this.notes = const <StMappingNote>[],
     this.error,
+    this.imageBytes,
   });
 
   final String fileName;
@@ -67,6 +68,10 @@ class StImportPlan {
 
   /// Set when the file could not be parsed at all.
   final String? error;
+
+  /// The original PNG of a card, kept so the importer can use the artwork as
+  /// the assistant's avatar instead of throwing it away.
+  final Uint8List? imageBytes;
 
   bool get ok => error == null;
 
@@ -237,6 +242,7 @@ class StImportService {
       assistant: mapped.value,
       worldBook: book,
       notes: notes,
+      imageBytes: kind == StArtifactKind.characterCardPng ? bytes : null,
     );
   }
 

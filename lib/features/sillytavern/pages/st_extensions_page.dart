@@ -60,6 +60,16 @@ class _StExtensionsPageState extends State<StExtensionsPage> {
             onChanged: (v) =>
                 context.read<SettingsProvider>().setStTavernHelperEnabled(v),
           ),
+          const SizedBox(height: 10),
+          _toggleCard(
+            cs,
+            icon: Lucide.Image,
+            title: '表情立绘',
+            subtitle: '回复里出现情绪词时在气泡角上显示你指定的立绘。关掉后不再出现，设置仍保留。',
+            value: settings.stExpressionEnabled,
+            onChanged: (v) =>
+                context.read<SettingsProvider>().setStExpressionEnabled(v),
+          ),
           const SizedBox(height: 18),
           _sectionTitle(cs, '运行状态'),
           _runtimeCard(cs),

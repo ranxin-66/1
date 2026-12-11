@@ -391,6 +391,9 @@ class SettingsProvider extends ChangeNotifier {
 
   /// 酒馆助手 (JS-Slash-Runner): card scripts run in the sandboxed JS runtime.
   static const String _stTavernHelperKey = 'st_tavern_helper_enabled_v1';
+
+  /// 表情立绘: show the emotion portrait next to a reply.
+  static const String _stExpressionKey = 'st_expression_enabled_v1';
   static const String _displayShowChatListDateKey =
       'display_show_chat_list_date_v1';
   static const String _imageCropperEnabledKey = 'image_cropper_enabled_v1';
@@ -1453,6 +1456,7 @@ class SettingsProvider extends ChangeNotifier {
     _stHtmlRender = prefs.getBool(_stHtmlRenderKey) ?? true;
     _stPromptTemplateEnabled = prefs.getBool(_stPromptTemplateKey) ?? true;
     _stTavernHelperEnabled = prefs.getBool(_stTavernHelperKey) ?? true;
+    _stExpressionEnabled = prefs.getBool(_stExpressionKey) ?? true;
     _chatSkin = switch (prefs.getString(_chatSkinKey)) {
       'tavern' => ChatSkin.tavern,
       _ => ChatSkin.kelivo,
@@ -6564,6 +6568,15 @@ Requirements:
     await _preferences.setBool(_stTavernHelperKey, v);
   }
 
+  bool _stExpressionEnabled = true;
+  bool get stExpressionEnabled => _stExpressionEnabled;
+  Future<void> setStExpressionEnabled(bool v) async {
+    if (_stExpressionEnabled == v) return;
+    _stExpressionEnabled = v;
+    notifyListeners();
+    await _preferences.setBool(_stExpressionKey, v);
+  }
+
   // Conversation skin (Kelivo bubbles vs Tavern layout)
   ChatSkin _chatSkin = ChatSkin.kelivo;
   ChatSkin get chatSkin => _chatSkin;
@@ -7521,6 +7534,7 @@ Requirements:
     copy._chatSkin = _chatSkin;
     copy._stPromptTemplateEnabled = _stPromptTemplateEnabled;
     copy._stTavernHelperEnabled = _stTavernHelperEnabled;
+    copy._stExpressionEnabled = _stExpressionEnabled;
     copy._showGenUiHeader = _showGenUiHeader;
     copy._showChatListDate = _showChatListDate;
     copy._autoCollapseCodeBlock = _autoCollapseCodeBlock;

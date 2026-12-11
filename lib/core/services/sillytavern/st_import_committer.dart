@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:sillytavern_core/sillytavern_core.dart';
+
+import '../../../utils/app_directories.dart';
 
 import '../../models/assistant_regex.dart';
 import '../../models/world_book.dart' as kelivo;
@@ -303,7 +307,28 @@ class StImportCommitter {
       );
     }
 
+    // A PNG card *is* a picture: SillyTavern shows that artwork as the character
+    // portrait. Keep it as the assistant avatar instead of dropping it, and switch
+    // the chat header to the character name + face the way the Tavern does.
+    String? avatarPath;
+    final imageBytes = plan.imageBytes;
+    if (imageBytes != null && imageBytes.isNotEmpty) {
+      try {
+        final directory = await AppDirectories.getAvatarsDirectory();
+        final file = File('${directory.path}/st_card_$assistantId.png');
+        if (!file.existsSync()) {
+          await file.writeAsBytes(imageBytes, flush: true);
+        }
+        if (file.existsSync()) avatarPath = file.path;
+      } catch (error) {
+        debugPrint('st avatar write failed: $error');
+      }
+    }
+
     final updated = existing.copyWith(
+      avatar: avatarPath,
+      useAssistantAvatar: avatarPath != null ? true : existing.useAssistantAvatar,
+      useAssistantName: avatarPath != null ? true : existing.useAssistantName,
       systemPrompt: draft.systemPrompt,
       temperature: draft.temperature,
       topP: draft.topP,

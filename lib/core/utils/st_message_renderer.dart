@@ -63,5 +63,9 @@ String renderStDisplayText(
     } catch (_) {}
   }
 
+  // A template can legitimately evaluate to an empty string (or a failed EJS
+  // block can swallow the body). An empty result is never better than the text
+  // the user can still read, so fall back to the raw body.
+  if (result.trim().isEmpty && text.trim().isNotEmpty) return text;
   return result;
 }

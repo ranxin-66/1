@@ -25,6 +25,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -475,6 +476,26 @@ TextAlign? _textAlignOrNull(String? raw) {
   }
 }
 
+/// Keeps a card's authored text colour readable on the background it lands on.
+///
+/// Tavern cards are written for a white page: `color:#1a1a1a` is normal there and
+/// invisible on a dark chat. When the contrast is hopeless the colour is pulled
+/// towards the theme's ink instead of being dropped, so the panel still looks
+/// like the author meant while the text can be read.
+Color _readableOn(Color text, Color background) {
+  double channel(double value) =>
+      value <= 0.03928 ? value / 12.92 : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+  double luminance(Color color) =>
+      0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+  final textLum = luminance(text);
+  final backgroundLum = luminance(background);
+  final contrast = (math.max(textLum, backgroundLum) + 0.05) /
+      (math.min(textLum, backgroundLum) + 0.05);
+  if (contrast >= 2.2) return text;
+  final target = backgroundLum < 0.4 ? const Color(0xFFF2F4F8) : const Color(0xFF1A1C22);
+  return Color.lerp(text, target, 0.72) ?? target;
+}
+
 // ---------------------------------------------------------------------------
 // Resolved style for one element
 // ---------------------------------------------------------------------------
@@ -634,16 +655,27 @@ class _BoxStyle {
 }
 
 class _Ctx {
-  const _Ctx({required this.style, this.align, this.baseFontSize = 15.7});
+  const _Ctx({
+    required this.style,
+    this.align,
+    this.baseFontSize = 15.7,
+    this.background,
+  });
 
   final TextStyle style;
   final TextAlign? align;
   final double baseFontSize;
 
-  _Ctx copyWith({TextStyle? style, TextAlign? align}) => _Ctx(
+  /// Effective paint behind the text: the nearest ancestor panel colour, or the
+  /// chat surface. Used to keep authored colours readable.
+  final Color? background;
+
+  _Ctx copyWith({TextStyle? style, TextAlign? align, Color? background}) =>
+      _Ctx(
         style: style ?? this.style,
         align: align ?? this.align,
         baseFontSize: baseFontSize,
+        background: background ?? this.background,
       );
 }
 
@@ -691,13 +723,22 @@ class _StHtmlMessageViewState extends State<StHtmlMessageView> {
       context: context,
     );
     final children = builder.build(parsed.fragment.nodes, _Ctx(style: widget.baseStyle));
-    Widget content = children.isEmpty
-        ? const SizedBox.shrink()
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: children,
-          );
+    if (children.isEmpty) {
+      // A body made only of `<script>`/`<style>` (or one this view could not lay
+      // out) must not become an empty bubble: show the text the parser can see,
+      // and the raw source when even that is empty. Silently rendering nothing
+      // is indistinguishable from a broken reply.
+      final visible = parsed.fragment.text.trim();
+      return Text(
+        visible.isEmpty ? widget.source.trim() : visible,
+        style: widget.baseStyle,
+      );
+    }
+    Widget content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
     if (widget.selectable) {
       content = SelectionArea(child: content);
     }
@@ -816,7 +857,7 @@ class _Builder {
     final tag = (element.localName ?? '').toLowerCase();
     if (_kSkipTags.contains(tag)) return const <InlineSpan>[];
 
-    final style = _textStyleFor(element, ctx.style, tag);
+    final style = _textStyleFor(element, ctx.style, tag, background: ctx.background);
     if (tag == 'br') return const <InlineSpan>[TextSpan(text: '\n')];
     if (tag == 'img') {
       final image = _imageWidget(element, style);
@@ -963,7 +1004,12 @@ class _Builder {
     } catch (_) {}
   }
 
-  TextStyle _textStyleFor(dom.Element element, TextStyle inherited, String tag) {
+  TextStyle _textStyleFor(
+    dom.Element element,
+    TextStyle inherited,
+    String tag, {
+    Color? background,
+  }) {
     var style = inherited;
     switch (tag) {
       case 'b':
@@ -1028,22 +1074,35 @@ class _Builder {
       ...sheet.declarationsFor(element),
       ..._parseInlineStyle(element.attributes['style']),
     };
-    return _applyTextDeclarations(style, declarations, tag: tag);
+    return _applyTextDeclarations(
+      style,
+      declarations,
+      background: background,
+    );
   }
 
   TextStyle _applyTextDeclarations(
     TextStyle style,
     Map<String, String> declarations, {
     String? tag,
+    Color? background,
   }) {
     if (declarations.isEmpty) return style;
     var result = style;
     final base = result.fontSize ?? baseFontSize;
-    final color = _colorOrNull(
+    final authored = _colorOrNull(
       declarations['color'] ?? declarations['-webkit-text-fill-color'],
       result.color,
     );
-    if (color != null) result = result.copyWith(color: color);
+    if (authored != null) {
+      // Only authored colours are corrected: the theme's own ink is already
+      // right for the surface it was chosen for.
+      final surface = background ??
+          (Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF14161B)
+              : const Color(0xFFF7F8FA));
+      result = result.copyWith(color: _readableOn(authored, surface));
+    }
     final size = _sizeOrNull(
       declarations['font-size'],
       relativeTo: base,
@@ -1122,7 +1181,17 @@ class _Builder {
       return image == null ? null : Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: image);
     }
 
-    final style = _textStyleFor(element, ctx.style, tag);
+    final style = _textStyleFor(
+      element,
+      ctx.style,
+      tag,
+      background: ctx.background,
+    );
+    final blockBox = _BoxStyle.resolve(
+      declarations,
+      baseFontSize: baseFontSize,
+      fallbackBackground: null,
+    );
     var childCtx = _Ctx(
       style: style,
       align: _textAlignOrNull(
@@ -1130,6 +1199,8 @@ class _Builder {
           ) ??
           ctx.align,
       baseFontSize: style.fontSize ?? baseFontSize,
+      // A panel with its own fill changes what counts as readable inside it.
+      background: blockBox.background ?? ctx.background,
     );
 
     // Headings scale even without CSS (the browser default).
@@ -1151,6 +1222,7 @@ class _Builder {
         ),
         align: childCtx.align,
         baseFontSize: baseFontSize,
+        background: childCtx.background,
       );
     }
 
@@ -1178,7 +1250,7 @@ class _Builder {
         if ((item.localName ?? '').toLowerCase() != 'li') continue;
         index++;
         final bullet = tag == 'ol' ? '$index.' : '•';
-        final itemStyle = _textStyleFor(item, childCtx.style, 'li');
+        final itemStyle = _textStyleFor(item, childCtx.style, 'li', background: childCtx.background);
         final itemWidgets = build(
           item.nodes,
           _Ctx(
@@ -1218,7 +1290,7 @@ class _Builder {
       children = <Widget>[];
       for (final node in element.nodes) {
         if (node is dom.Element && (node.localName ?? '').toLowerCase() == 'summary') {
-          final summaryStyle = _textStyleFor(node, childCtx.style, 'summary');
+          final summaryStyle = _textStyleFor(node, childCtx.style, 'summary', background: childCtx.background);
           children.add(
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
@@ -1273,11 +1345,7 @@ class _Builder {
       );
     }
 
-    final box = _BoxStyle.resolve(
-      declarations,
-      baseFontSize: baseFontSize,
-      fallbackBackground: null,
-    );
+    final box = blockBox;
     if (tag == 'blockquote') {
       content = Container(
         padding: const EdgeInsets.only(left: 10),
@@ -1322,7 +1390,7 @@ class _Builder {
       for (final cell in row.children) {
         final tag = (cell.localName ?? '').toLowerCase();
         if (tag != 'td' && tag != 'th') continue;
-        final cellStyle = _textStyleFor(cell, ctx.style, tag);
+        final cellStyle = _textStyleFor(cell, ctx.style, tag, background: ctx.background);
         final declarations = <String, String>{
           ...sheet.declarationsFor(cell),
           ..._parseInlineStyle(cell.attributes['style']),

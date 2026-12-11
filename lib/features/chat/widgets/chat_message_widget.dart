@@ -3176,6 +3176,12 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   /// image simply renders nothing.
   Widget? _expressionBadge(BuildContext context, String text) {
     if (widget.message.role != 'assistant') return null;
+    // A portrait is a garnish on a real reply. On a one-line greeting or a
+    // tool stub it reads as a stray picture, so it needs some prose to hang on.
+    if (!context.select<SettingsProvider, bool>((s) => s.stExpressionEnabled)) {
+      return null;
+    }
+    if (text.trim().length < 24) return null;
     final emotion = detectEmotion(text);
     if (emotion == null) return null;
     String? assistantId;
